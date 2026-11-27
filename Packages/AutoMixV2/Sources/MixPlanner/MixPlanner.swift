@@ -37,9 +37,12 @@ public enum MixPlanner {
 
         // ±1 semitone max for Automix — ±200¢ TimePitch sounded cheap/dirty in field 1055.
         let harmonic = CamelotCompatibility.match(a.camelotKey, b.camelotKey, maxSemitones: 1)
-        // A capped partial shift is NOT a harmonic match. Do not layer two
-        // conflicting tonal sources for the full mashup window.
-        guard harmonic.isHarmonicallyViable else {
+        // Confirmed ≥3-semitone clashes stay on safe crossfade; 2-semitone gaps with a
+        // viable beatmatch proceed to Echo Freeze (HTDemucs + HPF sweep, no full-overlap key stack).
+        let rescueEchoFreeze = !harmonic.isHarmonicallyViable
+            && (CamelotCompatibility.semitoneGap(a.camelotKey, b.camelotKey) ?? 99) <= 2
+            && BeatGridSynchronization.tempoMatch(aBPM: a.bpm, bBPM: b.bpm) != nil
+        guard harmonic.isHarmonicallyViable || rescueEchoFreeze else {
             return crossfade(a, b, settings, "Fallback: \(harmonic.description)")
         }
         let bpmDiffPct: Float = (a.bpm > 30 && b.bpm > 30) ? abs(a.bpm - b.bpm) / a.bpm : 1.0
@@ -561,7 +564,9 @@ public enum MixPlanner {
             archetype: .echoFreeze,
             aOutStartSec: out, bInStartSec: incoming, bars: bars,
             tempoTargetBPM: targetBPM, rateA: rateA, rateB: rateB,
-            pitchShiftCentsB: max(-200, min(200, harmonic.pitchShiftCents)),
+            pitchShiftCentsB: harmonic.isHarmonicallyViable
+                ? max(-100, min(100, harmonic.pitchShiftCents))
+                : 0,
             gainOffsetBdB: normalizationGain(profile: b, settings: settings),
             loopBarsA: 0, fx: events,
             reason: beatmatched
@@ -879,6 +884,23 @@ public enum CamelotCompatibility {
         return false
     }
 
+    /// Minimum signed semitone distance between two Camelot keys (relative major/minor aligned), or `nil` if unknown.
+    public static func semitoneGap(_ keyA: String?, _ keyB: String?) -> Int? {
+        guard let signed = signedSemitoneDelta(keyA, keyB) else { return nil }
+        return abs(signed)
+    }
+
+    private static func signedSemitoneDelta(_ keyA: String?, _ keyB: String?) -> Int? {
+        guard let a = parse(keyA), let b = parse(keyB) else { return nil }
+        let pcA = pitchClass(number: a.number, letter: a.letter)
+        let targetPcB = (a.letter == b.letter) ? pcA : (a.letter == "A" ? (pcA + 3) % 12 : (pcA + 9) % 12)
+        let pcB = pitchClass(number: b.number, letter: b.letter)
+        var semitones = (targetPcB - pcB) % 12
+        if semitones > 6 { semitones -= 12 }
+        if semitones < -6 { semitones += 12 }
+        return semitones
+    }
+
     /// - Parameter maxSemitones: maximum pitch correction in semitones.
     public static func match(_ keyA: String?, _ keyB: String?, maxSemitones: Int = 2) -> HarmonicMatch {
         guard let rawA = keyA, let rawB = keyB,
@@ -896,13 +918,8 @@ public enum CamelotCompatibility {
         }
 
         // 2. Расчет расстояния в полутонах
-        let pcA = pitchClass(number: a.number, letter: a.letter)
-        let targetPcB = (a.letter == b.letter) ? pcA : (a.letter == "A" ? (pcA + 3) % 12 : (pcA + 9) % 12)
+        let semitones = signedSemitoneDelta(rawA, rawB) ?? 0
         let pcB = pitchClass(number: b.number, letter: b.letter)
-
-        var semitones = (targetPcB - pcB) % 12
-        if semitones > 6 { semitones -= 12 }
-        if semitones < -6 { semitones += 12 }
 
         let cap = max(0, min(6, maxSemitones))
         // The original target-only comparison missed safe moves to a neighboring

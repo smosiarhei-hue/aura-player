@@ -263,12 +263,11 @@ public struct MashupLiveStyle: Sendable, Equatable {
         let p = min(1, max(0, progress))
         let handoff = automixLandProgress
         let lag = min(0.08, max(0.02, incomingVolumeLag > 0 ? incomingVolumeLag : 0.04))
-        // Gentle A body taper mid-window, then soft LAND fade (~20% of blend).
-        // Ensure fade window scales dynamically with handoff to prevent 0-duration clicks when handoff <= 0.58.
-        let aFadeDuration = min(0.18, max(0.06, handoff * 0.20))
+        // Gentle A body taper mid-window, then soft LAND fade (~24–27% of handoff).
+        let aFadeDuration = min(0.24, max(0.08, handoff * 0.27))
         let aFadeStart = handoff - aFadeDuration
-        let bodyTaperEnd = max(0.40, min(handoff * 0.65, aFadeStart - 0.02))
-        let bodyTaperStart = min(0.30, bodyTaperEnd * 0.55)
+        let bodyTaperEnd = max(0.36, min(handoff * 0.60, aFadeStart - 0.02))
+        let bodyTaperStart = min(0.28, bodyTaperEnd * 0.55)
         let aHold: Float = 0.82
         let outgoing: Float
         if p < bodyTaperStart {
@@ -286,7 +285,7 @@ public struct MashupLiveStyle: Sendable, Equatable {
         }
         let bed = automixIncomingBedGain
         // Smooth bloom into LAND so energy hands over cleanly instead of jumping at the end.
-        let bloomDuration = min(0.22, max(0.08, handoff * 0.26))
+        let bloomDuration = min(0.28, max(0.12, handoff * 0.32))
         let bloomStart = max(lag + 0.06, handoff - bloomDuration)
         let incoming: Float
         if p <= lag {

@@ -177,6 +177,20 @@ struct MixPlannerStage2Tests {
         #expect(plan.bars >= 16)
     }
 
+    @Test("Automix routes beatmatched 2-semitone gap to Echo Freeze instead of crossfade")
+    func automixTwoSemitoneGapUsesEchoFreeze() {
+        let plan = MixPlanner.plan(
+            from: profile("k1", bpm: 110, key: "4A"),
+            to: profile("k2", bpm: 105.5, key: "6A"),
+            aMeta: meta("k1"), bMeta: meta("k2"),
+            settings: MixSettings(mode: .automix, skipTransitionsWithinAlbum: false)
+        )
+        #expect(plan.type == .filterEcho)
+        #expect(plan.archetype == .echoFreeze)
+        #expect(plan.pitchShiftCentsB == 0)
+        #expect(abs(plan.rateA * 110 - plan.rateB * 105.5) < 0.05)
+    }
+
     private func meta(_ id: String, album: String? = nil, duration: Double = 180) -> TrackMeta {
         TrackMeta(id: TrackID(raw: id), title: id, artist: "Test", albumID: album,
                   durationSec: duration, artworkURL: nil)

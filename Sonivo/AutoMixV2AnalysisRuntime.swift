@@ -494,14 +494,20 @@ final class AutoMixV2AnalysisRuntime {
                             cue: cue, blend: MashupTransitionExecutor.durationSeconds(for: plan)
                         )
                         let plannedDuration = MashupTransitionExecutor.durationSeconds(for: plan)
-                        if (plan.type == .beatmatchedShort || plan.type == .beatmatchedLong || plan.type == .filterEcho),
+                        // filterEcho defers outro placement/blend to MoodAutomix tail clamping, so let
+                        // HTDemucsRuntime.prewarm capture the natural tail instead of a shorter mid-track window.
+                        if (plan.type == .beatmatchedShort || plan.type == .beatmatchedLong),
                            let plannedCue = MashupBlendScheduler.plannedCueIfUsable(
                                cue: plan.aOutStartSec, duration: a.durationSec, blend: plannedDuration,
                                outgoingRate: Double(plan.rateA)
                            ) {
-                            outgoingWindow = HTDemucsWindowMixer.incomingPrewarmWindow(
+                            let baseWindow = HTDemucsWindowMixer.incomingPrewarmWindow(
                                 cue: plannedCue, blend: plannedDuration
                             )
+                            let tailCoverage = a.durationSec > baseWindow.start
+                                ? min(44.0, a.durationSec - baseWindow.start)
+                                : baseWindow.duration
+                            outgoingWindow = (baseWindow.start, max(baseWindow.duration, tailCoverage))
                         }
                     } else {
                         incomingWindow = (0, HTDemucsMashupBake.prewarmSeconds)
