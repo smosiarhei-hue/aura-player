@@ -89,10 +89,8 @@ public enum MashupBlendScheduler {
             let ceiling = max(floor, dur - minimumTailSec)
             return clamp(max(floor, phraseOut), min: floor, max: ceiling)
         case .mixIn:
-            // Soft intro lead: skip a short padded intro on longer tracks.
-            guard dur >= 90 else { return 0 }
-            let leadBars = dur > 180 ? 8.0 : 4.0
-            return clamp(barSec * leadBars, min: 0, max: min(32, dur * 0.25))
+            // Preserve the song's natural opening unless structural/energy analysis detects silence.
+            return 0
         }
     }
 

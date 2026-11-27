@@ -5192,7 +5192,8 @@ final class PlayerCore {
                 let targetRate: Float = (mashup && !automixSafeCrossfade)
                     ? (isPlaying ? beatRates.outgoing : 0)
                     : (isPlaying ? 1.0 : 0)
-                if abs(activeStreamingPlayer.rate - targetRate) > 0.005 {
+                let rateThreshold: Float = abs(targetRate - 1.0) < 0.003 ? 0.003 : 0.015
+                if abs(activeStreamingPlayer.rate - targetRate) > rateThreshold {
                     activeStreamingPlayer.rate = targetRate
                 }
             } else {
@@ -5207,7 +5208,8 @@ final class PlayerCore {
                 let targetRate: Float = (mashup && !automixSafeCrossfade)
                     ? (isPlaying ? beatRates.incoming : 0)
                     : (isPlaying ? 1.0 : 0)
-                if abs(idleStreamingPlayer.rate - targetRate) > 0.005 {
+                let rateThreshold: Float = abs(targetRate - 1.0) < 0.003 ? 0.003 : 0.015
+                if abs(idleStreamingPlayer.rate - targetRate) > rateThreshold {
                     idleStreamingPlayer.rate = targetRate
                 }
             } else {
@@ -5522,13 +5524,14 @@ final class PlayerCore {
             let realURL = mashupBakeRealIncomingURL
                 ?? findLocalOrCachedAudioFile(for: nextTrack, respectingQuality: false)
             let safePos = safeAutomixHandoffPosition(for: nextTrack, proposed: handoffPos)
-            // Hold B stem (idle) at unity while we prepare dry B on active.
-            // Do NOT delete bake temps until after dry B is playing — deleting under
-            // a live AVAudioFile read can glitch/cut the LAND.
+            // Keep an already-playing incoming stream alive when no local file is used;
+            // pausing & re-seeking an active AVPlayer at LAND creates an audible gap.
             activeStreamingPlayer.pause()
-            idleStreamingPlayer.pause()
             activeStreamingPlayer.volume = 0
-            idleStreamingPlayer.volume = 0
+            if !(realURL == nil && canPromoteIncomingStream) {
+                idleStreamingPlayer.pause()
+                idleStreamingPlayer.volume = 0
+            }
             if !usedBake && realURL == nil {
                 activeTimePitch.rate = 1
                 activeTimePitch.pitch = 0
@@ -5607,24 +5610,29 @@ final class PlayerCore {
                 outgoingPlayer.volume = 0
                 outgoingPlayer.rate = 0
                 activeStreamingPlayer.volume = volume
-                let seekTime = CMTime(seconds: safePos, preferredTimescale: 600)
-                activeStreamingPlayer.seek(
-                    to: seekTime,
-                    toleranceBefore: .zero,
-                    toleranceAfter: .zero
-                ) { [weak self] _ in
-                    Task { @MainActor [weak self] in
-                        guard let self, self.currentTrack?.id == nextTrack.id else { return }
-                        if self.isPlaying {
-                            self.activeStreamingPlayer.playImmediately(atRate: 1.0)
+                let livePos = CMTimeGetSeconds(activeStreamingPlayer.currentTime())
+                let needsResync = !livePos.isFinite || abs(livePos - safePos) > 1.8
+                if needsResync {
+                    let seekTime = CMTime(seconds: safePos, preferredTimescale: 600)
+                    activeStreamingPlayer.seek(
+                        to: seekTime,
+                        toleranceBefore: .zero,
+                        toleranceAfter: .zero
+                    ) { [weak self] _ in
+                        Task { @MainActor [weak self] in
+                            guard let self, self.currentTrack?.id == nextTrack.id else { return }
+                            if self.isPlaying {
+                                self.activeStreamingPlayer.playImmediately(atRate: 1.0)
+                            }
                         }
                     }
+                } else if isPlaying {
+                    if abs(activeStreamingPlayer.rate - 1.0) > 0.005 || activeStreamingPlayer.timeControlStatus != .playing {
+                        activeStreamingPlayer.playImmediately(atRate: 1.0)
+                    }
                 }
-                if isPlaying {
-                    activeStreamingPlayer.playImmediately(atRate: 1.0)
-                }
-                progress = safePos
-                pausedProgress = safePos
+                progress = (!needsResync && livePos.isFinite && livePos >= 0) ? livePos : safePos
+                pausedProgress = progress
                 handedOff = true
                 syncLocal = 2
             }
@@ -5852,7 +5860,7 @@ final class PlayerCore {
         }
         node.bypass = false
         let releaseStart = Date()
-        let duration: TimeInterval = 0.85
+        let duration: TimeInterval = 1.6
         let timer = Timer(timeInterval: 1.0 / 20.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -5883,7 +5891,7 @@ final class PlayerCore {
             return
         }
         let releaseStart = Date()
-        let duration: TimeInterval = 0.85
+        let duration: TimeInterval = 1.6
         let tick: TimeInterval = 1.0 / 20.0
         let timer = Timer(timeInterval: tick, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in

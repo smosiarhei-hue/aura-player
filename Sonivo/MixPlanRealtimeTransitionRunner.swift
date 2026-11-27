@@ -212,35 +212,37 @@ enum MashupLiveEQEnvelope {
     ) -> (outgoing: [Float], incoming: [Float]) {
         var out = shaped.outgoing
         var inn = shaped.incoming
-        // A: ONE BASS early + HPF dissolve into LAND (audible DJ filter-out, not a cut).
-        let outVocal = 1 - ramp(p, from: max(0.05, handoff - 0.10), to: min(1, handoff + 0.12))
-        let outFilter = ramp(p, from: max(0.05, handoff - 0.28), to: handoff)
+        // A: ONE BASS early + smooth HPF dissolve into LAND (audible DJ filter-out, not a boxy notch).
+        let outVocal = 1 - ramp(p, from: max(0.05, handoff - 0.14), to: min(1, handoff + 0.08))
+        let outFilter = ramp(p, from: max(0.05, handoff - 0.30), to: handoff)
         let aBassKill = ramp(p, from: 0.0, to: max(0.04, bassAt))
         if out.count >= 10 {
-            out[0] = clampDB(min(out[0], -18 * aBassKill))
-            out[1] = clampDB(min(out[1], -15 * aBassKill))
-            out[2] = clampDB(min(out[2], -9 * aBassKill))
-            out[3] = clampDB(min(out[3], -7 * hpfD * outFilter))
-            out[4] = clampDB(min(out[4], -9.5 * hpfD * outFilter))
-            out[5] = clampDB(max(out[5], 1.3 * outVocal))
-            out[6] = clampDB(max(out[6], 1.7 * outVocal))
-            out[7] = clampDB(max(out[7], 1.1 * outVocal))
-            out[8] = clampDB(min(out[8], -6 * hpfD * (1 - outVocal)))
-            out[9] = clampDB(min(out[9], -5 * hpfD * (1 - outVocal)))
+            out[0] = clampDB(min(out[0], -16 * aBassKill))
+            out[1] = clampDB(min(out[1], -13 * aBassKill))
+            out[2] = clampDB(min(out[2], -8 * aBassKill))
+            out[3] = clampDB(min(out[3], -6 * hpfD * outFilter))
+            out[4] = clampDB(min(out[4], -8 * hpfD * outFilter))
+            out[5] = clampDB(max(out[5], 1.1 * outVocal))
+            out[6] = clampDB(max(out[6], 1.5 * outVocal))
+            out[7] = clampDB(max(out[7], 1.0 * outVocal))
+            out[8] = clampDB(min(out[8], -5.5 * hpfD * (1 - outVocal)))
+            out[9] = clampDB(min(out[9], -4.5 * hpfD * (1 - outVocal)))
         }
-        // B: instrumental carve until LAND, then release dry vocal across ~a bar.
-        // ONE BASS: kill incoming bass until bass swap point, then release cleanly.
-        let bBassEnter = ramp(p, from: max(0.02, bassAt - 0.05), to: bassAt + 0.06)
-        let inInstr = 1 - ramp(p, from: handoff - 0.08, to: min(0.99, handoff + 0.08))
-        let inLeadFloor = clampDB(-6 * max(1.0, pocketD) * inInstr)
+        // B: open pocket and bass cleanly BEFORE LAND so resetTransitionEQOffsets() causes zero EQ snap.
+        let bassEnd = min(max(0.08, handoff - 0.04), bassAt + 0.06)
+        let bBassEnter = ramp(p, from: max(0.02, bassAt - 0.05), to: bassEnd)
+        let openStart = min(max(bassAt + 0.04, handoff - 0.20), max(0.06, handoff - 0.06))
+        let openEnd = max(openStart + 0.04, handoff - 0.02)
+        let inInstr = 1 - ramp(p, from: openStart, to: openEnd)
+        let inLeadFloor = clampDB(-5.5 * max(0.85, pocketD) * inInstr)
         if inn.count >= 10 {
-            inn[0] = clampDB(min(inn[0], -20 * (1 - bBassEnter)))
-            inn[1] = clampDB(min(inn[1], -16 * (1 - bBassEnter)))
-            inn[5] = clampDB(min(inn[5], inLeadFloor * 0.9))
+            inn[0] = clampDB(min(inn[0], -18 * (1 - bBassEnter)))
+            inn[1] = clampDB(min(inn[1], -14 * (1 - bBassEnter)))
+            inn[5] = clampDB(min(inn[5], inLeadFloor * 0.85))
             inn[6] = clampDB(min(inn[6], inLeadFloor))
-            inn[7] = clampDB(min(inn[7], inLeadFloor * 0.8))
-            inn[8] = clampDB(min(inn[8], inLeadFloor * 0.45))
-            inn[9] = clampDB(min(inn[9], inLeadFloor * 0.4))
+            inn[7] = clampDB(min(inn[7], inLeadFloor * 0.75))
+            inn[8] = clampDB(min(inn[8], inLeadFloor * 0.4))
+            inn[9] = clampDB(min(inn[9], inLeadFloor * 0.35))
         }
         return (out, inn)
     }
@@ -351,10 +353,11 @@ enum MashupLiveEQEnvelope {
         let outAir = clampDB(-12 * ramp(p, from: handoff, to: 1.00))
         let outBody = clampDB(-13 * hpfD * ramp(p, from: lateBass, to: pocketUntil))
 
-        let inBass = clampDB(-12 * bassD * (1 - ramp(p, from: lateBass, to: pocketUntil)))
-        let inVocalPocket = clampDB(-13 * pocketD * (1 - ramp(p, from: handoff, to: pocketUntil)))
-        let inBodyLift = clampDB(2.5 * bodyD * ramp(p, from: 0.2, to: lateBass) * (1 - ramp(p, from: handoff, to: pocketUntil)))
-        let inAirCut = clampDB(-14 * hpfD * (1 - ramp(p, from: holdUntil, to: 0.96)))
+        let openEnd = max(holdUntil + 0.06, handoff - 0.02)
+        let inBass = clampDB(-12 * bassD * (1 - ramp(p, from: min(lateBass, openEnd - 0.04), to: openEnd)))
+        let inVocalPocket = clampDB(-11 * pocketD * (1 - ramp(p, from: max(0.08, openEnd - 0.16), to: openEnd)))
+        let inBodyLift = clampDB(2.5 * bodyD * ramp(p, from: 0.2, to: lateBass) * (1 - ramp(p, from: max(0.08, openEnd - 0.16), to: openEnd)))
+        let inAirCut = clampDB(-12 * hpfD * (1 - ramp(p, from: min(holdUntil, openEnd - 0.04), to: openEnd)))
 
         return (
             [
@@ -395,10 +398,11 @@ enum MashupLiveEQEnvelope {
             - 12 * ramp(p, from: handoff, to: 1.0))
         let outAir = clampDB(-7 * ramp(p, from: handoff, to: 1.00))
 
-        let inBass = clampDB(-12 * bassD * (1 - ramp(p, from: bassAt, to: pocketUntil)))
-        let inLPF = clampDB(-13 * hpfD * (1 - ramp(p, from: 0.05, to: handoff)))
-        let inVocalPocket = clampDB(-12 * pocketD * (1 - ramp(p, from: holdUntil, to: pocketUntil)))
-        let inBody = clampDB(4.5 * bodyD * ramp(p, from: 0.04, to: bassAt) * (1 - ramp(p, from: holdUntil, to: pocketUntil)))
+        let washEnd = max(holdUntil + 0.06, handoff - 0.02)
+        let inBass = clampDB(-12 * bassD * (1 - ramp(p, from: min(bassAt, washEnd - 0.04), to: washEnd)))
+        let inLPF = clampDB(-11 * hpfD * (1 - ramp(p, from: 0.05, to: washEnd)))
+        let inVocalPocket = clampDB(-10 * pocketD * (1 - ramp(p, from: min(holdUntil, washEnd - 0.04), to: washEnd)))
+        let inBody = clampDB(4.5 * bodyD * ramp(p, from: 0.04, to: bassAt) * (1 - ramp(p, from: min(holdUntil, washEnd - 0.04), to: washEnd)))
 
         return (
             [

@@ -479,6 +479,11 @@ public enum MixPlanner {
                     fromValue: tempo.rateB, toValue: 1, curve: .sCurve)
         ]
 
+        let availableOutro = max(0, a.durationSec - a.mixOutSec)
+        let loopBars = (harmonic.isNaturallyCompatible
+            && a.confidence.bpm >= 0.80
+            && a.confidence.downbeats >= 0.70
+            && availableOutro >= 14) ? 2 : 0
         let planType: TransitionType = (bars >= 16 && harmonic.isNaturallyCompatible) ? .beatmatchedLong : .beatmatchedShort
         return TransitionPlan(
             type: planType,
@@ -487,7 +492,7 @@ public enum MixPlanner {
             tempoTargetBPM: tempo.targetBPM, rateA: tempo.rateA, rateB: tempo.rateB,
             pitchShiftCentsB: harmonic.pitchShiftCents,
             gainOffsetBdB: normalizationGain(profile: b, settings: settings),
-            loopBarsA: 0, fx: events,
+            loopBarsA: loopBars, fx: events,
             reason: harmonic.isNaturallyCompatible
                 ? "Beatmatch + Camelot (\(Int(bars)) тактов, \(harmonic.description))"
                 : "Drop Swap (\(Int(bars)) тактов, \(harmonic.description))"

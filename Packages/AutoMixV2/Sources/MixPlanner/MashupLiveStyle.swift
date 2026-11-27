@@ -201,12 +201,14 @@ public struct MashupLiveStyle: Sendable, Equatable {
         guard abs(pitchCentsB) >= 0.5 else { return 0 }
         let p = min(1, max(0, progress))
         if !isDuet {
-            let aFadeDuration = min(0.14, max(0.05, handoffAt * 0.16))
-            let aFadeStart = max(0.10, handoffAt - aFadeDuration)
-            if p <= aFadeStart {
+            // Keep B harmonically locked through the entire overlap so its vocal/melody
+            // never bends out of tune while blooming into LAND; settle smoothly after LAND.
+            let releaseStart = handoffAt
+            let releaseEnd = min(1.0, handoffAt + 0.45)
+            if p <= releaseStart {
                 return pitchCentsB
-            } else if p < handoffAt {
-                let t = Self.smoothstep((p - aFadeStart) / max(0.001, handoffAt - aFadeStart))
+            } else if p < releaseEnd {
+                let t = Self.smoothstep((p - releaseStart) / max(0.001, releaseEnd - releaseStart))
                 return pitchCentsB * (1 - t)
             } else {
                 return 0
@@ -261,12 +263,12 @@ public struct MashupLiveStyle: Sendable, Equatable {
         let p = min(1, max(0, progress))
         let handoff = automixLandProgress
         let lag = min(0.08, max(0.02, incomingVolumeLag > 0 ? incomingVolumeLag : 0.04))
-        // Gentle A body taper mid-window, then soft LAND fade (~14% of blend).
+        // Gentle A body taper mid-window, then soft LAND fade (~20% of blend).
         // Ensure fade window scales dynamically with handoff to prevent 0-duration clicks when handoff <= 0.58.
-        let aFadeDuration = min(0.14, max(0.05, handoff * 0.16))
+        let aFadeDuration = min(0.18, max(0.06, handoff * 0.20))
         let aFadeStart = handoff - aFadeDuration
         let bodyTaperEnd = max(0.40, min(handoff * 0.65, aFadeStart - 0.02))
-        let bodyTaperStart = min(0.38, bodyTaperEnd * 0.65)
+        let bodyTaperStart = min(0.30, bodyTaperEnd * 0.55)
         let aHold: Float = 0.82
         let outgoing: Float
         if p < bodyTaperStart {
@@ -283,8 +285,8 @@ public struct MashupLiveStyle: Sendable, Equatable {
             outgoing = 0
         }
         let bed = automixIncomingBedGain
-        // Bloom only in the last ~18% so mid-window stays A-lead × quiet bed.
-        let bloomDuration = min(0.18, max(0.06, handoff * 0.22))
+        // Smooth bloom into LAND so energy hands over cleanly instead of jumping at the end.
+        let bloomDuration = min(0.22, max(0.08, handoff * 0.26))
         let bloomStart = max(lag + 0.06, handoff - bloomDuration)
         let incoming: Float
         if p <= lag {
@@ -395,14 +397,13 @@ public struct MashupLiveStyle: Sendable, Equatable {
         hpfDepth = max(1.0, hpfDepth)
         bassDepth = max(1.05, bassDepth)
         bodyLift = max(0.85, min(1.05, bodyLift))
-        // Without BPM lock the ear only hears volume — deepen EQ carve so Automix
-        // still reads as ONE BASS / filter-out rather than a plain crossfade.
+        // Keep per-pair depth bounds (applied smoothly in MixPlanRealtimeTransitionRunner).
         if !isBeatmatched || targetBPM < 30 {
             hpfDepth = max(1.45, hpfDepth)
             bassDepth = max(1.55, bassDepth)
             vocalPocketDepth = max(1.20, vocalPocketDepth)
         } else {
-            // Beatmatched pairs still need an audible filter ride into LAND.
+            // Beatmatched pairs still need a smooth filter ride into LAND.
             hpfDepth = max(1.15, hpfDepth)
             bassDepth = max(1.15, bassDepth)
         }
