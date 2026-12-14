@@ -22,6 +22,7 @@ struct PlayerScreenV2: View {
     @State private var lyricsControlsHideTask: Task<Void, Never>?
     @State private var lyrics: Lyrics?
     @State private var lyricsLoading = false
+    @State private var amllFailed = false
     @Namespace private var nowPlayingCoverSpace
     @State private var coverDragX: CGFloat = 0
     @State private var isCoverSwitching = false
@@ -317,6 +318,7 @@ struct PlayerScreenV2: View {
             cachedPhrases = []
             lyricsLoading = true
         }
+        .onChange(of: lyrics?.lines.first?.id) { _, _ in amllFailed = false }
         .onChange(of: activeModal == .lyrics) { _, _ in updateVideoPlayback() }
         .onChange(of: showLyricsMode) { _, isEnabled in
             updateVideoPlayback()
@@ -872,8 +874,18 @@ struct PlayerScreenV2: View {
                     .foregroundStyle(.white.opacity(0.70))
                 Spacer()
             } else if let lyrics, !lyrics.lines.isEmpty {
-                TypographyLyricsView(lyrics: lyrics, player: player, showsSource: true)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if lyrics.isSynchronized && !lyricsVoiceOver && !reduceMotion && !amllFailed {
+                    AMLLLyricsView(lyrics: lyrics, player: player, failed: $amllFailed)
+                        .id(lyrics.lines.first?.id)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if !lyrics.sourceName.isEmpty {
+                        Text("Источник: \(lyrics.sourceName)")
+                            .font(.caption).foregroundStyle(.white.opacity(0.6))
+                    }
+                } else {
+                    TypographyLyricsView(lyrics: lyrics, player: player, showsSource: true)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             } else {
                 Spacer()
                 Image(systemName: "quote.bubble")

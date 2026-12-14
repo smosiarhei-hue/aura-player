@@ -30,6 +30,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Bundle offline AMLL lyrics renderer
+        run: bash scripts/build-amll.sh
+
       - name: Print toolchain versions
         run: |
           xcodebuild -version
