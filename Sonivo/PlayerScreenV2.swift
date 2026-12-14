@@ -170,12 +170,22 @@ struct PlayerScreenV2: View {
                         .opacity(isFullScreenVideoShot ? 1 : (showLyricsMode ? 0.28 : 1))
                         .clipped()
 
+                    if showLyricsMode && !isFullScreenVideoShot, let track,
+                       let artwork = artworkImage(for: track) {
+                        Image(uiImage: artwork)
+                            .resizable().scaledToFill()
+                            .frame(width: totalWidth, height: totalHeight)
+                            .clipped().scaleEffect(1.15).blur(radius: 26)
+                            .overlay(Color.black.opacity(0.56))
+                            .clipped().allowsHitTesting(false).accessibilityHidden(true)
+                    }
+
                     // Attach the native rendering layer during preparation too. Readiness
                     // only controls visibility; loop-item status must not recreate the layer.
                     if let videoLooperPlayer {
                         VideoShotPlayerView(player: videoLooperPlayer, videoGravity: .resizeAspectFill)
                             .frame(width: totalWidth, height: totalHeight).clipped()
-                            .overlay(Color.black.opacity(0.32))
+                            .overlay(Color.black.opacity(showLyricsMode ? 0.62 : 0.32))
                             .opacity(isFullScreenVideoShot ? 1 : 0)
                             .allowsHitTesting(false).accessibilityHidden(true)
                     }
@@ -307,6 +317,7 @@ struct PlayerScreenV2: View {
             cachedPhrases = []
             lyricsLoading = true
         }
+        .onChange(of: activeModal == .lyrics) { _, _ in updateVideoPlayback() }
         .onChange(of: showLyricsMode) { _, isEnabled in
             updateVideoPlayback()
             lyricsControlsHideTask?.cancel()
@@ -359,7 +370,7 @@ struct PlayerScreenV2: View {
     }
 
     private var isFullScreenVideoShot: Bool {
-        isVideoShotEnabled && videoPlayback.isReady && videoShotTrackID == track?.id && videoLooperPlayer != nil && !showLyricsMode && !reduceMotion
+        isVideoShotEnabled && videoPlayback.isReady && videoShotTrackID == track?.id && videoLooperPlayer != nil && !reduceMotion
     }
 
     private var background: some View {
@@ -1714,7 +1725,9 @@ struct PlayerScreenV2: View {
     private func updateVideoPlayback() {
         videoPlayback.update(enabled: isVideoShotEnabled, matchingTrack: videoShotTrackID == track?.id,
                              musicPlaying: player.isPlaying, sceneActive: scenePhase == .active,
-                             playerVisible: isPresented, lyricsVisible: showLyricsMode, reduceMotion: reduceMotion)
+                             playerVisible: isPresented,
+                             // Only a separate lyrics sheet obscures the video layer.
+                             lyricsVisible: activeModal == .lyrics, reduceMotion: reduceMotion)
     }
 
     private func generateAIVideoShot(forceRegenerate: Bool = false) {
