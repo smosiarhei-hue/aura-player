@@ -104,14 +104,9 @@ private enum TrackAnalysisComputer {
         try Task.checkCancellation()
         guard !rhythm.isEmpty, !loudness.isEmpty else { throw TrackAnalysisError.noAudioSamples }
 
-        let tempo = TempoDetector.estimate(samples: rhythm, sampleRate: analysisSampleRate)
-        let beatPeriod = tempo.bpm > 0 ? 60.0 / Double(tempo.bpm) : 0
-        let phase = TempoDetector.bestPhase(samples: rhythm, sampleRate: analysisSampleRate, period: beatPeriod)
-        let beats = beatPeriod > 0 ? stride(from: phase, through: duration, by: beatPeriod).map { $0 } : []
-        let downbeatPhase = TempoDetector.downbeatPhase(samples: rhythm, sampleRate: analysisSampleRate, beats: beats)
-        let downbeats = beats.enumerated().compactMap { index, value in
-            index % 4 == downbeatPhase ? value : nil
-        }
+        let tempo = TempoDetector.grid(samples: rhythm, sampleRate: analysisSampleRate)
+        let beats = tempo.beats
+        let downbeats = tempo.downbeats
         let phraseStarts = downbeats.enumerated().compactMap { index, value in index % 8 == 0 ? value : nil }
         try Task.checkCancellation()
 
@@ -124,9 +119,8 @@ private enum TrackAnalysisComputer {
         let cues = CueDetector.cues(duration: duration, energy: energy,
                                     downbeats: downbeats, phrases: phraseStarts,
                                     hasFadeOut: hasFade)
-        let stability: Float = beats.count >= 2 ? 1 : 0
-        let downbeatConfidence = min(1, tempo.confidence * 0.9)
-        let confidence = Confidence(bpm: tempo.confidence, downbeats: downbeatConfidence, key: 0)
+        let stability = tempo.stability
+        let confidence = Confidence(bpm: tempo.confidence, downbeats: tempo.barConfidence, key: 0)
         let mixable = confidence.bpm >= 0.40 && stability >= 0.60 && beats.count >= 16
 
         return TrackProfile(trackID: id, durationSec: duration,
@@ -244,74 +238,185 @@ private enum AudioDecoder {
 }
 
 private enum TempoDetector {
+    struct Grid {
+        var bpm: Float = 0
+        var confidence: Float = 0
+        var stability: Float = 0
+        var barConfidence: Float = 0
+        var beats: [Double] = []
+        var downbeats: [Double] = []
+    }
+
+    private static let hop = 256
+    private static let frame = 1_024
+
     static func estimate(samples: [Float], sampleRate: Double) -> (bpm: Float, confidence: Float) {
-        guard sampleRate > 0, samples.count > 2_048 else { return (0, 0) }
-        let frame = 1_024
-        let hop = 256
-        var onset: [Float] = []
-        var previous: Float = 0
-        var index = 0
-        while index + frame <= samples.count {
-            var square: Float = 0
-            vDSP_svesq(Array(samples[index..<(index + frame)]), 1, &square, vDSP_Length(frame))
-            let rms = sqrt(max(square / Float(frame), 0))
-            onset.append(max(0, log1p(rms * 100) - previous))
-            previous = log1p(rms * 100)
-            index += hop
-        }
-        guard onset.count > 8 else { return (0, 0) }
+        let result = grid(samples: samples, sampleRate: sampleRate)
+        return (result.bpm, result.confidence)
+    }
+
+    static func grid(samples: [Float], sampleRate: Double) -> Grid {
+        guard sampleRate.isFinite, sampleRate >= 8_000, sampleRate <= 384_000,
+              samples.count > 2_048 else { return Grid() }
+        let low = Biquad.lowPass(frequency: 160, sampleRate: sampleRate).process(samples)
+        let onset = attacks(samples, bass: low)
         let onsetRate = sampleRate / Double(hop)
+        let (lag, confidence) = period(onset, onsetRate: onsetRate)
+        guard lag > 0 else { return Grid() }
+        let seconds = lag / onsetRate
+        let (phase, stability) = alignment(onset, lag: lag)
+        // An attack enters a trailing RMS window in its final hop.
+        let delay = Double(frame) / Double(hop) - 0.5
+        var start = (phase + delay).truncatingRemainder(dividingBy: lag) / onsetRate
+        if seconds - start < 0.5 / onsetRate { start = 0 }
+        let beats = Array(stride(from: start, to: Double(samples.count) / sampleRate, by: seconds))
+        let bar = downbeatPhase(low: low, sampleRate: sampleRate, beats: beats)
+        let downbeats = beats.enumerated().compactMap { $0.offset % 4 == bar.phase ? $0.element : nil }
+        return Grid(bpm: Float(60 / seconds), confidence: confidence, stability: stability,
+                    barConfidence: min(confidence, stability, bar.confidence),
+                    beats: beats, downbeats: downbeats)
+    }
+
+    private static func attacks(_ samples: [Float], bass: [Float]) -> [Float] {
+        // A snare or hi-hat can arrive over a sustained bass note. Measure
+        // positive changes separately so that one band cannot mask another.
+        var onset: [Float] = []
+        onset.reserveCapacity(samples.count / hop)
+        var previous: Float = 0, previousHigh: Float = 0, previousBass: Float = 0
+        var difference = [Float](repeating: 0, count: frame)
+        func rise(_ data: UnsafePointer<Float>, _ gain: Float, _ last: inout Float) -> Float {
+            var square: Float = 0
+            vDSP_svesq(data, 1, &square, vDSP_Length(frame))
+            let level = log1p(sqrt(max(square / Float(frame), 0)) * gain)
+            let delta = max(0, level - last)
+            last = level
+            return delta
+        }
+        samples.withUnsafeBufferPointer { pcm in
+            bass.withUnsafeBufferPointer { low in
+                guard let base = pcm.baseAddress, let bassBase = low.baseAddress else { return }
+                for i in stride(from: 0, to: samples.count - frame, by: hop) {
+                    let input = base.advanced(by: i)
+                    vDSP_vsub(input, 1, input.advanced(by: 1), 1, &difference, 1, vDSP_Length(frame))
+                    let wide = rise(input, 100, &previous)
+                    let high = rise(difference, 1_000, &previousHigh)
+                    let kick = rise(bassBase.advanced(by: i), 100, &previousBass)
+                    onset.append(wide + high + 0.4 * kick)
+                }
+            }
+        }
+        return onset
+    }
+
+    private static func period(_ onset: [Float], onsetRate: Double) -> (Double, Float) {
         let minLag = max(1, Int(onsetRate * 60 / 200))
         let maxLag = min(onset.count / 2, Int(onsetRate * 60 / 60))
         // Very short clips can have onsets but not enough data for one valid lag.
         guard maxLag >= minLag else { return (0, 0) }
-        var candidates: [(lag: Int, score: Double)] = []
+        func correlation(_ lag: Int) -> Double {
+            guard lag < onset.count else { return 0 }
+            var sum: Float = 0
+            onset.withUnsafeBufferPointer { data in
+                guard let base = data.baseAddress else { return }
+                vDSP_dotpr(base, 1, base.advanced(by: lag), 1, &sum, vDSP_Length(onset.count - lag))
+            }
+            return Double(sum)
+        }
+        let scores = (0...(4 * maxLag + 3)).map { $0 < minLag - 1 ? 0.0 : correlation($0) }
+        func support(near center: Int) -> Double {
+            let range = (center - 2)...(center + 2)
+            let peak = range.max(by: { scores[$0] < scores[$1] }) ?? center
+            return scores[peak] + max(scores[peak - 1], scores[peak + 1])
+        }
+        var candidates: [(lag: Int, strength: Double, score: Double)] = []
         for lag in minLag...maxLag {
-            var sum = 0.0
-            for i in lag..<onset.count { sum += Double(onset[i] * onset[i - lag]) }
+            guard scores[lag] > 0, scores[lag] >= scores[lag - 1], scores[lag] >= scores[lag + 1] else { continue }
+            // A fractional beat splits the peak between two adjacent lags.
+            let sum = scores[lag] + max(scores[lag - 1], scores[lag + 1])
             let bpm = 60 * onsetRate / Double(lag)
             let prior = exp(-0.5 * pow(log(bpm / 120) / 0.45, 2))
-            candidates.append((lag, sum * (0.75 + 0.25 * prior)))
+            let bar = max(support(near: 3 * lag), support(near: 4 * lag))
+            let combined = 0.5 * sum + 0.25 * (support(near: 2 * lag) + bar)
+            candidates.append((lag, sum, combined * (0.75 + 0.25 * prior)))
         }
-        guard let best = candidates.max(by: { $0.score < $1.score }), best.score > 0 else { return (0, 0) }
-        let separated = candidates.filter { abs($0.lag - best.lag) > 2 }
+        guard let primary = candidates.max(by: { $0.score < $1.score }), primary.score > 0 else { return (0, 0) }
+        // Use unweighted evidence here. Applying the 120 BPM prior again can
+        // turn 174 into 87 even with strong, regularly spaced intervening hits.
+        let halves = candidates.filter { abs(2 * $0.lag - primary.lag) <= 2 }
+        var best = primary
+        if let half = halves.max(by: { $0.strength < $1.strength }),
+           half.strength >= primary.strength * 0.92 { best = half }
+        // A peak at two or three beats supports the same pulse train.
+        let separated = candidates.filter { candidate in
+            let multiple = max(1, (candidate.lag + best.lag / 2) / best.lag)
+            return abs(candidate.lag - multiple * best.lag) > 2
+        }
         let second = separated.max(by: { $0.score < $1.score })?.score ?? 0
         let ratio = best.score / max(second, best.score * 0.01)
         let confidence = Float(min(1, max(0, (ratio - 1) * 2.5 + 0.65)))
-        return (Float(60 * onsetRate / Double(best.lag)), confidence)
-    }
-
-    static func bestPhase(samples: [Float], sampleRate: Double, period: Double) -> Double {
-        guard period > 0 else { return 0 }
-        let steps = 64
-        var bestPhase = 0.0
-        var bestScore: Float = -.greatestFiniteMagnitude
-        for step in 0..<steps {
-            let phase = period * Double(step) / Double(steps)
-            var score: Float = 0
-            var time = phase
-            while Int(time * sampleRate) < samples.count {
-                let center = Int(time * sampleRate)
-                let radius = max(1, Int(0.015 * sampleRate))
-                let lo = max(0, center - radius), hi = min(samples.count, center + radius)
-                if lo < hi { score += samples[lo..<hi].map { abs($0) }.max() ?? 0 }
-                time += period
+        // Double the baseline progressively, keeping the search local to avoid
+        // jumping to a neighbouring beat. At 128 beats one hop is ~0.09 ms/beat.
+        var lag = Double(best.lag)
+        for count in [1, 2, 4, 8, 16, 32, 64, 128] {
+            let center = Int((lag * Double(count)).rounded())
+            guard center + 3 < onset.count, center <= onset.count / 2 + 1 else { break }
+            let peak = ((center - 2)...(center + 2)).map { ($0, correlation($0)) }
+            guard let winner = peak.max(by: { $0.1 < $1.1 }), winner.1 > best.score * 0.10 else { break }
+            var mass = 0.0, moment = 0.0
+            for (offset, value) in peak where abs(offset - winner.0) <= 1 {
+                mass += value
+                moment += Double(offset) * value
             }
-            if score > bestScore { bestScore = score; bestPhase = phase }
+            lag = moment / mass / Double(count)
         }
-        return bestPhase
+        return (lag, confidence)
     }
 
-    static func downbeatPhase(samples: [Float], sampleRate: Double, beats: [Double]) -> Int {
-        guard beats.count >= 4 else { return 0 }
-        // Выделяем низкочастотную составляющую (бочка/саб-бас до 160 Гц) для точного детектирования первого бита (Downbeat)
-        let low = Biquad.lowPass(frequency: 160, sampleRate: sampleRate).process(samples)
-        var scores = Array(repeating: Float(0), count: 4)
-        for (index, time) in beats.enumerated() {
-            let sample = min(low.count - 1, max(0, Int(time * sampleRate)))
-            scores[index % 4] += abs(low[sample])
+    private static func alignment(_ onset: [Float], lag: Double) -> (Double, Float) {
+        // Fold onset energy by beat position and check agreement across 16-beat blocks.
+        let bins = 64
+        var total = Array(repeating: Float(0), count: bins)
+        let blockCount = Double(onset.count) / (16 * lag)
+        var blocks = Array(repeating: total, count: Int(ceil(blockCount)))
+        for (i, value) in onset.enumerated() where value > 0 {
+            let beat = Double(i) / lag
+            let bin = Int((beat * Double(bins)).rounded()) % bins
+            let block = min(Int(beat / 16), blocks.count - 1)
+            for offset in -3...3 {
+                let index = (bin + offset + bins) % bins
+                let weight = value * Float(4 - abs(offset))
+                total[index] += weight
+                blocks[block][index] += weight
+            }
         }
-        return scores.indices.max(by: { scores[$0] < scores[$1] }) ?? 0
+        let best = total.indices.max(by: { total[$0] < total[$1] }) ?? 0
+        var support: Float = 0
+        for (index, block) in blocks.enumerated() {
+            let peak = block.max() ?? 0
+            let mean = block.reduce(0, +) / Float(bins)
+            guard peak > mean else { continue }
+            let local = (-2...2).map { block[(best + $0 + bins) % bins] }.max() ?? 0
+            let weight = Float(min(1, blockCount - Double(index)))
+            support += weight * max(0, (local - mean) / (peak - mean))
+        }
+        return (Double(best) * lag / Double(bins), min(1, support / max(1, Float(blockCount))))
+    }
+
+    private static func downbeatPhase(low: [Float], sampleRate: Double, beats: [Double]) -> (phase: Int, confidence: Float) {
+        guard beats.count >= 4 else { return (0, 0) }
+        var scores = Array(repeating: Float(0), count: 4)
+        // Average complete groups only. A single bass sample can sit at a zero crossing.
+        for (index, time) in beats.prefix(beats.count / 4 * 4).enumerated() {
+            let lo = max(0, Int((time - 0.020) * sampleRate))
+            let hi = min(low.count, Int((time + 0.080) * sampleRate))
+            guard hi > lo else { continue }
+            let energy = low[lo..<hi].reduce(Float(0)) { $0 + $1 * $1 }
+            scores[index % 4] += sqrt(energy / Float(hi - lo))
+        }
+        let phase = scores.indices.max(by: { scores[$0] < scores[$1] }) ?? 0
+        let runnerUp = scores.sorted(by: >)[1]
+        let contrast = (scores[phase] - runnerUp) / max(1e-8, scores[phase])
+        return (phase, min(1, 0.55 + 2 * contrast))
     }
 }
 

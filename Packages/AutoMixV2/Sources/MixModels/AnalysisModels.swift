@@ -39,7 +39,7 @@ public struct Confidence: Sendable, Codable, Equatable {
 }
 
 public struct TrackProfile: Sendable, Codable, Equatable {
-    public static let currentVersion = 3
+    public static let currentVersion = 4
 
     public let profileVersion: Int
     public let trackID: TrackID
