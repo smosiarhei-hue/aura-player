@@ -878,10 +878,6 @@ struct PlayerScreenV2: View {
                     AMLLLyricsView(lyrics: lyrics, player: player, failed: $amllFailed)
                         .id(lyrics.lines.first?.id)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    if !lyrics.sourceName.isEmpty {
-                        Text("Источник: \(lyrics.sourceName)")
-                            .font(.caption).foregroundStyle(.white.opacity(0.6))
-                    }
                 } else {
                     TypographyLyricsView(lyrics: lyrics, player: player, showsSource: true)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)

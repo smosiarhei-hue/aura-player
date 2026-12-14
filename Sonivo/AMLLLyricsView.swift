@@ -98,8 +98,11 @@ struct AMLLLyricsView: UIViewRepresentable {
             var rows: [[String: Any]] = []
             for (i, line) in lines.enumerated() {
                 let start = line.startTime
-                let next = i + 1 < lines.count ? lines[i + 1].startTime : view.player.duration
-                let end = line.endTime ?? next
+                let nextStart = i + 1 < lines.count ? lines[i + 1].startTime : nil
+                let duration = view.player.duration
+                let inferredEnd = nextStart ?? (duration.isFinite && duration > start
+                    ? duration : start + 5)
+                let end = line.endTime ?? inferredEnd
                 guard start.isFinite, start >= 0, end.isFinite, end > start else { return nil }
                 var words: [[String: Any]] = []
                 if let matched = TypographyLyricsPolicy.matchedWords(for: line), !matched.isEmpty {
