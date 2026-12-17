@@ -26,6 +26,8 @@ let package = Package(
             publicHeadersPath: "include",
             linkerSettings: [
                 .linkedLibrary("c++"),
+                .linkedLibrary("z"),
+                .linkedLibrary("sqlite3"),
                 .linkedFramework("CoreML"),
                 .linkedFramework("Foundation")
             ]
