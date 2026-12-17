@@ -1895,17 +1895,6 @@ final class PlayerCore {
             "next",
             details: "from=\(currentTrack?.title ?? "-") to=\(peekNext(auto: false)?.title ?? "-")"
         )
-        if isLiquidMixTransitionMode, isPlaying, !isTransitioning,
-           let current = currentTrack, let target = peekNext(auto: false) {
-            scheduleSimpleTransition(
-                current: current,
-                nextTrack: target,
-                blendDuration: 3.5,
-                incomingStart: 0,
-                safeAutomixFallback: true
-            )
-            return
-        }
         cancelTransition()
         reportWaveSkipIfNeeded()
         if let nextTrack = peekNext(auto: false) {

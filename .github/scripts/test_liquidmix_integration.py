@@ -68,6 +68,11 @@ class LiquidMixIntegrationTests(unittest.TestCase):
         for forbidden in ("import AudioEngineCore", "import MixPlanner", "import NeuroMixEngine", "HTDemucs", "MidSideStemBaker"):
             self.assertNotIn(forbidden, core)
 
+        manual_next = core.split("func next() {", 1)[1].split("func previous()", 1)[0]
+        self.assertNotIn("scheduleSimpleTransition(", manual_next)
+        self.assertNotIn("isLiquidMixTransitionMode", manual_next)
+        self.assertIn("cancelTransition()", manual_next)
+
         runtime = (ROOT / "Sonivo" / "LiquidMixRuntime.swift").read_text(encoding="utf-8")
         self.assertIn("LiquidMixEncoderEngine.shared.refine", runtime)
         self.assertIn("LiquidMixTransitionRenderer.render", runtime)
