@@ -46,8 +46,7 @@ final class MediaCacheManager {
             InternalAudioCache.directory,
             caches.appendingPathComponent("ArtworkCache", isDirectory: true),
             documents.appendingPathComponent("AIVideoShots", isDirectory: true),
-            temporary.appendingPathComponent("profiles", isDirectory: true),
-            temporary.appendingPathComponent("neuromix-profiles", isDirectory: true)
+            temporary.appendingPathComponent("profiles", isDirectory: true)
         ] + YandexLosslessAssetStore.temporaryDirectories
     }
 
@@ -59,7 +58,7 @@ final class MediaCacheManager {
             options: [.skipsHiddenFiles]
         ))?.filter {
             let name = $0.lastPathComponent
-            return name.hasPrefix("ym_") || name.hasPrefix("stream_")
+            return name.hasPrefix("ym_") || name.hasPrefix("stream_") || name.hasPrefix("lmx-")
         } ?? []
     }
 
@@ -113,7 +112,7 @@ final class MediaCacheManager {
                 }
             } else { try? manager.removeItem(at: directory) }
         }
-        for file in temporaryAudioFiles {
+        for file in temporaryAudioFiles where !protected.contains(file) {
             try? manager.removeItem(at: file)
         }
 

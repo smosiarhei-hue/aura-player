@@ -17,13 +17,9 @@ class NativeEQTests(unittest.TestCase):
         self.assertNotIn('Защита EQ от перегрузки отключена',ui)
         core=(ROOT/'Sonivo/playercore.swift').read_text()
         self.assertIn('node.inputFormat(forBus: 0).sampleRate',core)
-        for runtime in ['NeuroMixRuntime','AutoMixV2Runtime']:
-            self.assertIn(runtime+'.existing?.applyUserEQ(gains: user, enabled: on)',core)
-        bridge=(ROOT/'Sonivo/AutoMixV2AppBridge.swift').read_text()
-        self.assertGreaterEqual(bridge.count('enabled: PlayerCore.shared.shouldApplyUserEQ'),2)
-        dual=(ROOT/'Packages/AutoMixV2/Sources/AudioEngineCore/DualDeckAudioEngine.swift').read_text()
-        for value in ['eqGeneration == generation','kAudioUnitSubType_PeakLimiter','EQHeadroom.preamp','eqLimiter.bypass = true']:
-            self.assertIn(value,dual)
+        self.assertIn('kAudioUnitSubType_PeakLimiter',core)
+        self.assertIn('EQHeadroom.preamp',core)
+        self.assertIn('outputLimiter.bypass = true',core)
 
     @unittest.skipUnless(platform.system()=='Darwin' and shutil.which('swiftc'), 'Native AVFAudio requires macOS')
     def test_native_filter_response_and_headroom_execute(self):

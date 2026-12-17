@@ -1,8 +1,9 @@
 """Execute the same portable C11 queue used by Apple's processing tap."""
 import ctypes as C
 import math
-import os
 from pathlib import Path
+import platform
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -12,6 +13,8 @@ DSP=ROOT/'Packages/StreamAudioProbe/Sources/StreamAudioProbe'
 class PCMWindowQueueTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if platform.system()=='Windows' or not shutil.which('cc'):
+            raise unittest.SkipTest('POSIX C compiler required')
         cls.tmp=tempfile.TemporaryDirectory(); base=Path(cls.tmp.name)
         wrapper=base/'queue.c'
         wrapper.write_text(r'''
@@ -48,7 +51,7 @@ int stress(void) {
  pthread_join(worker,NULL);free(q);return seen ? bad : 4;
 }
 ''')
-        lib=base/('queue.dylib' if os.uname().sysname=='Darwin' else 'queue.so')
+        lib=base/('queue.dylib' if platform.system()=='Darwin' else 'queue.so')
         subprocess.run(['cc','-std=c11','-O2','-Wall','-Wextra','-Werror','-shared','-fPIC','-pthread','-I',str(DSP),str(wrapper),'-lm','-o',str(lib)],check=True,capture_output=True)
         cls.lib=C.CDLL(str(lib)); fp=C.POINTER(C.c_float); dp=C.POINTER(C.c_double)
         cls.lib.create.restype=C.c_void_p

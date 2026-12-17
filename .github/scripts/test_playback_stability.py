@@ -131,7 +131,8 @@ class PlaybackStabilityTests(unittest.TestCase):
         self.assertIn('player.removeTimeObserver(token)', reset)
         self.assertNotIn('resume()', reset)
         session = source('playbackaudiosession.swift')
-        self.assertIn('SonivoPlaybackOwnership.mayResume(systemShouldResume: shouldResume', session)
+        self.assertIn('SonivoPlaybackOwnership.mayResume(', session)
+        self.assertIn('systemShouldResume: shouldResume', session)
         self.assertIn('otherAudioPlaying: AVAudioSession.sharedInstance().isOtherAudioPlaying', session)
         self.assertIn('PlayerCore.shared.handleMediaServicesReset()', session)
 

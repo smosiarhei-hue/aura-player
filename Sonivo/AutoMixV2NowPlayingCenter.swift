@@ -41,7 +41,7 @@ final class AutoMixV2NowPlayingCenter {
 
     func install() {
         guard updateTask == nil else { return }
-        AutoMixV2AnalysisRuntime.shared.install()
+        LiquidMixRuntime.shared.install()
         PlaybackSessionPersistence.shared.install()
         NativePlaybackContinuityCoordinator.shared.install()
         updateTask = Task { @MainActor [weak self] in
@@ -59,28 +59,7 @@ final class AutoMixV2NowPlayingCenter {
     }
 
     private func selectedSnapshot() async -> Snapshot? {
-        switch PlaybackCommandRouter.shared.owner {
-        case .legacy:
-            return nil // PlayerCore owns the native surface for legacy playback.
-        case .autoMixV2:
-            let runtime = AutoMixV2Runtime.shared
-            guard let track = runtime.currentTrack else { return nil }
-            let timeline = await runtime.playbackTimeline()
-            return Snapshot(track: track,
-                            queue: runtime.playbackQueue,
-                            position: timeline?.position ?? 0,
-                            duration: timeline?.duration ?? track.duration,
-                            isPlaying: runtime.isPlaying)
-        case .neuroMix:
-            let runtime = NeuroMixRuntime.shared
-            guard let track = runtime.currentTrack else { return nil }
-            let timeline = await runtime.playbackTimeline()
-            return Snapshot(track: track,
-                            queue: runtime.playbackQueue,
-                            position: timeline?.position ?? 0,
-                            duration: timeline?.duration ?? track.duration,
-                            isPlaying: runtime.isPlaying)
-        }
+        nil // PlayerCore owns the unified native surface.
     }
 
     func relinquishForOtherPlayback() {

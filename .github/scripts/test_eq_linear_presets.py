@@ -10,13 +10,10 @@ class LinearEQTests(unittest.TestCase):
         b=[float(x) for x in re.search(r'frequencies\[SONIVO_EQ_BANDS\] = \{([^}]+)\}',c)[1].split(',')]
         self.assertEqual(a,b);self.assertEqual(a,[32,64,125,250,500,1000,2000,4000,8000,16000])
         self.assertEqual((a[0],a[-1]),(32,16000))
-        self.assertIn('validRate * 0.44',(ROOT/'Sonivo/playercore.swift').read_text())
+        core=(ROOT/'Sonivo/playercore.swift').read_text()
+        self.assertIn('validRate * 0.44',core)
         self.assertIn('rate * 0.44',c)
-        dual=(ROOT/'Packages/AutoMixV2/Sources/AudioEngineCore/DualDeckAudioEngine.swift').read_text()
-        d=[float(x) for x in re.search(r'let frequencies: \[Float\] = \[([^]]+)',dual)[1].split(',')]
-        self.assertEqual(a,d)
-        self.assertIn('numberOfBands: 10',dual)
-        self.assertIn('numberOfBands: 6',dual)  # per-deck mashup FX stays 6-band
+        self.assertIn('AVAudioUnitEQ(numberOfBands: Self.bandFrequencies.count)',core)
         self.assertIn('bandwidth * w',c)
         self.assertIn('bandWidthOctaves',c)
         self.assertIn('EQGainLimits.bandwidth(at:i)',(ROOT/'Sonivo/playercore.swift').read_text())

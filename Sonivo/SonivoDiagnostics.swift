@@ -18,12 +18,13 @@ final class SonivoDiagnostics {
         #endif
         Task { @MainActor in shared.append(entry) }
     }
+
     private func append(_ entry: String) {
-        // Session log already mirrors into this ring with AUTOMIX_LOG — skip echo loops.
         if entry.contains("[AUTOMIX_LOG]") { return }
         logs.append(entry)
         if logs.count > maxLogs { logs.removeFirst(logs.count - maxLogs) }
     }
+
     func buildReport() -> String { report(title: "Sonivo Diagnostic Report", autoMixOnly: false) }
     func buildAutoMixReport() -> String {
         let session = AutoMixSessionLog.shared.buildReport()
@@ -33,13 +34,14 @@ final class SonivoDiagnostics {
     func buildAutoMixPlainTextReport() -> String { buildAutoMixReport() }
 
     private func report(title: String, autoMixOnly: Bool) -> String {
-        let v2 = AutoMixV2Runtime.shared
-        let track = v2.currentTrack ?? PlayerCore.shared.currentTrack
+        let player = PlayerCore.shared
+        let track = player.currentTrack
+        let lmxStatus = LiquidMixRuntime.shared.lastTelemetry?.statusText ?? "idle"
         let selected: [String]
         if autoMixOnly {
             selected = logs.filter {
                 $0.contains("[AUTOMIX]") || $0.contains("[AUDIO]") || $0.contains("[DIAG]")
-                    || $0.contains("[ACTION]") || $0.contains("Mashup") || $0.contains("LAND")
+                    || $0.contains("[ACTION]") || $0.contains("LiquidMix") || $0.contains("LAND")
             }
         } else {
             selected = logs
@@ -48,23 +50,26 @@ final class SonivoDiagnostics {
         \(title)
         App: \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "-")
         Device: \(UIDevice.current.systemName) \(UIDevice.current.systemVersion)
-        Player: \(v2.isPlaying || PlayerCore.shared.isPlaying ? "playing" : "paused")
+        Player: \(player.isPlaying ? "playing" : "paused")
         Track: \(track?.title ?? "None") — \(track?.artist ?? "None")
-        Mode: \(PlayerCore.shared.transitionMode.rawValue)
-        V2 error: \(v2.lastError ?? "none")
+        Mode: \(player.transitionMode.rawValue)
+        LiquidMix: \(lmxStatus)
+        Error: \(player.playError ?? "none")
 
         Recent local logs (\(min(selected.count, 220))/\(selected.count)):
         \(selected.suffix(220).joined(separator: "\n"))
         """
     }
+
     func copyAutoMixReportToClipboard() {
         UIPasteboard.general.string = buildAutoMixReport()
         Self.log("AutoMix session log copied locally", tag: "DIAG")
     }
+
     func sendReportToTelegram() async -> Bool {
-        // Local-only: put the AutoMix session flight recorder on the pasteboard.
         copyAutoMixReportToClipboard()
         return true
     }
+
     func sendAutoMixReportToTelegram() async -> Bool { await sendReportToTelegram() }
 }

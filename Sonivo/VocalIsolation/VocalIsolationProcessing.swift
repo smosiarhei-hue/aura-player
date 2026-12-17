@@ -208,8 +208,6 @@ nonisolated public final class MLVocalIsolator: VocalIsolationProcessing, @unche
         frameCount: Int,
         isolationLevel: Float
     ) {
-        // Live UI path stays mid/side realtime. Offline Automix mashup bake uses
-        // AudioEngineCore.StemSeparator (AUSoundIsolation → hybrid residual).
         fallback.process(
             leftChannel: leftChannel,
             rightChannel: rightChannel,

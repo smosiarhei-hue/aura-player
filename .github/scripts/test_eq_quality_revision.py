@@ -18,15 +18,12 @@ class EQQualityRevisionTests(unittest.TestCase):
         self.assertNotIn('eq->limiter * 1.002', c)
     def test_native_envelopes_and_band_widths_are_consistent(self):
         core=(R/'Sonivo/playercore.swift').read_text()
-        dual=(R/'Packages/AutoMixV2/Sources/AudioEngineCore/DualDeckAudioEngine.swift').read_text()
-        for text in [core,dual]:
-            for value in ['kLimiterParam_AttackTime','kLimiterParam_DecayTime','kLimiterParam_PreGain','0.040','0.080']:
-                self.assertIn(value,text)
+        for value in ['kLimiterParam_AttackTime','kLimiterParam_DecayTime','kLimiterParam_PreGain','0.040','0.080']:
+            self.assertIn(value,core)
         limits=(R/'Sonivo/EQGainLimits.swift').read_text()
         self.assertIn('[32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]',limits)
         self.assertIn('case 0: return 0.90',limits)
         self.assertIn('case 1: return 0.85',limits)
-        self.assertIn('0.90, 0.85, 0.75',dual)
         self.assertIn('EQGainLimits.bandwidth(at:0) == 0.90',(R/'.github/scripts/check_eq_user_presets.py').read_text())
     def test_geometry_animates_without_animating_the_audio_controls(self):
         shapes=(R/'Sonivo/EQResponseShapes.swift').read_text()

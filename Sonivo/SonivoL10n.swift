@@ -69,66 +69,12 @@ final class SonivoL10n {
     var radio: String { isRussian ? "Радио" : "Radio" }
     var radioSubtitle: String { isRussian ? "Музыка без границ. Новые открытия каждый день." : "Music without borders. New discoveries every day." }
     var languageSwitchLabel: String { isRussian ? "Язык: Русский" : "Language: English" }
-    /// Shining player badge when AutoMix Mashup fires.
     var automix: String { isRussian ? "Автомикс" : "Automix" }
-    var duet: String { isRussian ? "Дуэт" : "Duet" }
 
-    /// Localize live mashup phase codes from `MashupLiveStyle.phaseLabel`.
     func automixPhase(_ raw: String?) -> String? {
         guard let raw, !raw.isEmpty else { return nil }
-        if raw.contains("HTDemucs") { return "HTDemucs" }
-        if raw.hasPrefix("DUET LOCK") {
-            let bpm = raw.split(separator: " ").dropFirst(2).joined(separator: " ")
-            if isRussian {
-                return bpm.isEmpty ? "Дуэт · лок" : "Дуэт · лок \(bpm)"
-            }
-            return raw
-        }
-        if raw == "DUET STACK" { return isRussian ? "Дуэт · стек" : raw }
-        if raw == "DUET LAND" { return isRussian ? "Дуэт · посадка" : raw }
-        // Apple Automix reference shows a single Mixing badge — no tech sub-phases.
         if raw == "MIXING" { return nil }
-        if raw.hasPrefix("LOCK") {
-            let bpm = raw.split(separator: " ").dropFirst().joined(separator: " ")
-            if isRussian {
-                return bpm.isEmpty ? "Лок темпа" : "Лок \(bpm)"
-            }
-            return raw
-        }
-        if raw.hasPrefix("TEMPO LOCK") {
-            let bpm = raw.split(separator: " ").dropFirst(2).joined(separator: " ")
-            if isRussian {
-                return bpm.isEmpty ? "Темпо-лок" : "Темпо-лок \(bpm)"
-            }
-            return raw
-        }
-        if raw.hasPrefix("KEY") {
-            let cents = raw.split(separator: " ").dropFirst().joined(separator: " ")
-            if isRussian {
-                return cents.isEmpty ? "Тональность" : "Тональность \(cents)"
-            }
-            return raw
-        }
-        if raw.hasPrefix("BEATMATCH") {
-            let bpm = raw.split(separator: " ").dropFirst().joined(separator: " ")
-            if isRussian {
-                return bpm.isEmpty ? "Битматч" : "Битматч \(bpm)"
-            }
-            return raw
-        }
-        if !isRussian { return raw }
-        switch raw {
-        case "INVITE B": return "Вход B"
-        case "ONE BASS", "BASS SWAP", "BASS LOCK": return "Один бас"
-        case "ECHO OUT": return "Эхо-выход"
-        case "ECHO→B", "ECHO->B": return "Эхо → B"
-        case "MASHUP": return "Мэшап"
-        case "LAND", "TEMPO SETTLE", "SOFT REVEAL": return "Посадка"
-        case "VOCAL × INSTR", "VOCAL HOLD": return "Вокал × инструмент"
-        case "HANDOFF": return "Перехват"
-        case "VOCAL POCKET": return "Вокальный карман"
-        default: return raw
-        }
+        return raw
     }
 
     func songsCount(_ n: Int) -> String {

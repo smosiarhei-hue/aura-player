@@ -1,8 +1,9 @@
 """Scoped v3 fixes. Portable C executes on Linux/macOS; Accelerate parity on macOS."""
 import ctypes as C
-import os
 from pathlib import Path
+import platform
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -13,6 +14,8 @@ DSP=ROOT/'Packages/StreamAudioProbe/Sources/StreamAudioProbe'
 class BeatWavesV3Tests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if platform.system() == 'Windows' or not shutil.which('cc'):
+            raise unittest.SkipTest('POSIX C compiler required')
         cls.tmp=tempfile.TemporaryDirectory();base=Path(cls.tmp.name)
         wrapper=base/'v3.c'
         wrapper.write_text(r'''
@@ -124,7 +127,7 @@ int formatStress(void) {
  pthread_join(writer,NULL);return seen ? bad : 4;
 }
 ''')
-        lib=base/('v3.dylib' if os.uname().sysname=='Darwin' else 'v3.so')
+        lib=base/('v3.dylib' if platform.system()=='Darwin' else 'v3.so')
         compiled=subprocess.run(['cc','-std=c11','-O2','-Wall','-Wextra','-Werror','-shared','-fPIC','-pthread','-I',str(DSP),str(wrapper),'-lm','-o',str(lib)],capture_output=True,text=True)
         if compiled.returncode: raise AssertionError(compiled.stderr)
         cls.lib=C.CDLL(str(lib));cls.lib.skippedTest.restype=C.c_ulonglong
@@ -195,7 +198,7 @@ int formatStress(void) {
         self.assertIn('lock.lock(); defer { lock.unlock() }',process)
         self.assertIn('values[band]=0; counts[band]=0',process)
         # Linux still executes the structural assertions; only Apple has Accelerate/AVFoundation.
-        if os.uname().sysname!='Darwin': return
+        if platform.system()!='Darwin': return
         self.run_macos_parity(s)
     def run_macos_parity(self,source):
         reference=(ROOT/'.github/fixtures/SpectrumDSP-before-A2.swift').read_text()

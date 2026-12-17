@@ -1,8 +1,6 @@
 // Path: Sonivo/playbackaudiosession.swift
 
 @preconcurrency import AVFoundation
-import AudioEngineCore
-import MixDiagnostics
 import UIKit
 
 @MainActor
@@ -41,9 +39,11 @@ final class PlaybackAudioSessionCoordinator {
                     PlaybackAudioSessionCoordinator.shared.prepare()
                     let shouldResume = AVAudioSession.InterruptionOptions(rawValue: rawOptions).contains(.shouldResume)
                     self.ownership.interruptionEnded()
-                    if SonivoPlaybackOwnership.mayResume(systemShouldResume: shouldResume,
+                    if SonivoPlaybackOwnership.mayResume(
+                        systemShouldResume: shouldResume,
                         wasPlaying: self.wasPlayingBeforeInterruption,
-                        otherAudioPlaying: AVAudioSession.sharedInstance().isOtherAudioPlaying) {
+                        otherAudioPlaying: AVAudioSession.sharedInstance().isOtherAudioPlaying
+                    ) {
                         PlayerCore.shared.resume()
                     }
                     self.wasPlayingBeforeInterruption = false
@@ -93,9 +93,6 @@ final class PlaybackAudioSessionCoordinator {
             Task { @MainActor in PlaybackAudioSessionCoordinator.shared.prepare() }
         })
 
-        // While Sonivo is backgrounded and silent it must not hold audio focus — that is
-        // exactly what made it fight with other audio apps. Hand the session back so they
-        // can play instead of being interrupted by us.
         observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
             Task { @MainActor in PlayerCore.shared.releaseAudioSessionIfIdle() }
         })
@@ -104,18 +101,14 @@ final class PlaybackAudioSessionCoordinator {
         })
     }
 
-    /// Category and hardware preferences only. Safe to call from any lifecycle event:
-    /// it never claims audio focus, so it cannot interrupt another app that is playing.
     func prepare() {
         configure(activate: false)
     }
 
-    /// Claims audio focus. Call only when sound is about to be produced.
     func activateForPlayback() {
         configure(activate: true)
     }
 
-    /// Reading this can latch a handoff, but never activates a session or opens UI.
     func allowsSystemPlaybackPublication() -> Bool {
         let hadIntent = ownership.hasPlaybackIntent
         let allowed = ownership.allowsPublication(otherAudioPlaying: AVAudioSession.sharedInstance().isOtherAudioPlaying)
@@ -125,71 +118,28 @@ final class PlaybackAudioSessionCoordinator {
         return allowed
     }
 
-    /// Releases audio focus so other apps can resume. Callers must only reach this while
-    /// Sonivo itself is silent.
     func deactivateWhenIdle() {
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setActive(false, options: .notifyOthersOnDeactivation)
-            print("[Audio] session released; other apps may resume")
         } catch {
-            // Already inactive, or interrupted by another app. Not worth surfacing.
+            // Already inactive or interrupted by another app.
         }
     }
 
     private func configure(activate: Bool) {
         let session = AVAudioSession.sharedInstance()
-        let usesV2 = AutoMixEngineSelectionStore.shared.isV2Enabled || AutoMixEngineSelectionStore.shared.isNeuroEnabled
         let result = PlaybackAudioSessionSetup.configure(
             session: SystemPlaybackAudioSessionConfiguration(session: session),
-            usesV2: usesV2,
+            usesV2: false,
             activateSession: activate
         ) { error, step in
-            report(error, step: step.rawValue)
+            SonivoDiagnostics.log("[AudioSession] \(step.rawValue) failed: \(error.localizedDescription)", tag: "AUDIO")
         }
 
         if activate, result.isActive {
             if !ownership.hasPlaybackIntent { UIApplication.shared.beginReceivingRemoteControlEvents() }
             ownership.activated()
-        }
-        guard usesV2, (activate ? result.isActive : true) else { return }
-
-        let actualRate = session.sampleRate
-        let actualBuffer = session.ioBufferDuration
-        let route = session.currentRoute.outputs
-            .map { "\($0.portType.rawValue):\($0.portName)" }
-            .joined(separator: ", ")
-        let spatialRoute = session.currentRoute.outputs
-            .filter { $0.isSpatialAudioEnabled }
-            .map(\.portName)
-            .joined(separator: ", ")
-        let spatialState = spatialRoute.isEmpty ? "unsupported-or-unavailable" : "capable:\(spatialRoute)"
-
-        print("[Audio] session active actual=\(actualRate)Hz/\(actualBuffer)s route=\(route) spatial=\(spatialState)")
-        Task {
-            await AutoMixV2Runtime.shared.diagnostics.recordAudioSession(
-                preferredSampleRate: actualRate,
-                actualSampleRate: actualRate,
-                preferredBufferDuration: actualBuffer,
-                actualBufferDuration: actualBuffer
-            )
-            await AutoMixV2Runtime.shared.diagnostics.record(
-                MixDiagnosticEvent(
-                    category: "audio-session",
-                    message: "Active route=\(route.isEmpty ? "none" : route) actual=\(actualRate)Hz/\(actualBuffer)s spatial=\(spatialState)"
-                )
-            )
-        }
-    }
-
-    private func report(_ error: Error, step: String) {
-        let message = "\(step) failed: \(error.localizedDescription)"
-        print("[AutoMix V2] audio session \(message)")
-        guard AutoMixEngineSelectionStore.shared.isV2Enabled else { return }
-        Task {
-            await AutoMixV2Runtime.shared.diagnostics.record(
-                MixDiagnosticEvent(level: .error, category: "audio-session", message: message)
-            )
         }
     }
 }

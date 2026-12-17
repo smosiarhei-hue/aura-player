@@ -244,7 +244,7 @@ struct SettingsView: View {
                     Text("Работает через iOS на совместимых наушниках. Режим выбирается в Пункте управления. Стерео не становится Dolby Atmos; для защищённых и Dolby-потоков EQ может быть недоступен.")
                 }
                 Section {
-                    ForEach([TransitionMode.gapless, TransitionMode.crossfade, TransitionMode.automix, TransitionMode.duet, TransitionMode.off], id: \.rawValue) { mode in
+                    ForEach([TransitionMode.gapless, TransitionMode.crossfade, TransitionMode.automix, TransitionMode.off], id: \.rawValue) { mode in
                         Button { player.transitionMode = mode } label: {
                             HStack(alignment: .top, spacing: 12) {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -271,16 +271,16 @@ struct SettingsView: View {
                 } header: {
                     Text("Переходы между треками")
                 } footer: {
-                    Text("Gapless — без пауз. Кроссфейд — по слайдеру. AutoMix — beatmatch: инструментал заканчивающейся песни, вокал следующей, луп, дилэй и реверб, LAND на долю. Duet — два вокала, затем LAND. Первый раз качает HTDemucs (~400 МБ) и один раз компилирует её на iPhone. Если модель не открылась, переход всё равно играется.")
+                    Text("Gapless — без пауз. Кроссфейд — по слайдеру. AutoMix — нейросведение LiquidMixNet v3: сама подбирает длину фразы (2–16 тактов), 11 стилей, Kim Vocal 2 для вокала и 16-канальный DSP-микшер. При первом включении загружает модели ONNX (~316 МБ).")
                 }
 
                 Section {
                     NavigationLink {
-                        HTDemucsDiagnosticView()
+                        LiquidMixDiagnosticsView()
                     } label: {
-                        Label("Диагностика HTDemucs", systemImage: "waveform.badge.magnifyingglass")
+                        Label("Диагностика LiquidMix", systemImage: "waveform.badge.magnifyingglass")
                     }
-                    .accessibilityIdentifier("settings.htdemucs.diagnostics")
+                    .accessibilityIdentifier("settings.liquidmix.diagnostics")
 
                     Toggle(
                         l10n.isRussian ? "Лог AutoMix каждую секунду" : "AutoMix second-by-second log",

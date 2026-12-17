@@ -4,7 +4,7 @@ import unittest
 ROOT=Path(__file__).resolve().parents[2]
 PLAYER=(ROOT/'Sonivo/playercore.swift').read_text()
 LIBRARY=(ROOT/'Sonivo/librarystore.swift').read_text()
-ROUTER=(ROOT/'Sonivo/AutoMixV2AppBridge.swift').read_text()
+ROUTER=(ROOT/'Sonivo/PlaybackCommandRouter.swift').read_text()
 class RemoteFavoritesTests(unittest.TestCase):
     def test_single_native_feedback_target_no_custom_player(self):
         config=PLAYER.split('private func configureRemoteCommands',1)[1].split('nonisolated private static func nowPlayingArtwork',1)[0]

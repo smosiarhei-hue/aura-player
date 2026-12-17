@@ -18,11 +18,7 @@ struct AIDJTransitionBadgeView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private var title: String {
-        let raw = phaseLabel ?? ""
-        if raw.hasPrefix("DUET") || raw.contains("DUET") { return l10n.duet }
-        if AutoMixDJEngine.shared.activeStrategyName == "DUET" { return l10n.duet }
-        // Match Apple Automix reference badge copy.
-        return l10n.isRussian ? "Сведение" : "Mixing"
+        l10n.isRussian ? "Сведение" : "Mixing"
     }
     private var phase: String? { l10n.automixPhase(phaseLabel) }
 

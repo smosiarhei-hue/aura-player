@@ -11,10 +11,8 @@ options:
 packages:
   StreamAudioProbe:
     path: Packages/StreamAudioProbe
-  AutoMixV2:
-    path: Packages/AutoMixV2
-  NeuroMix:
-    path: Packages/NeuroMix
+  LiquidMix:
+    path: Packages/LiquidMix
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -76,22 +74,8 @@ targets:
         embed: true
       - package: StreamAudioProbe
         product: StreamAudioProbe
-      - package: AutoMixV2
-        product: MixModels
-      - package: AutoMixV2
-        product: TrackSource
-      - package: AutoMixV2
-        product: TrackAnalysis
-      - package: AutoMixV2
-        product: MixPlanner
-      - package: AutoMixV2
-        product: AudioEngineCore
-      - package: AutoMixV2
-        product: PlaybackCoordinator
-      - package: AutoMixV2
-        product: MixDiagnostics
-      - package: NeuroMix
-        product: NeuroMixEngine
+      - package: LiquidMix
+        product: LiquidMix
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.smoze.sonivo
@@ -173,22 +157,9 @@ targets:
     sources:
       - path: Tests/UnitTests
     dependencies:
-      - package: AutoMixV2
-        product: MixModels
-      - package: AutoMixV2
-        product: TrackSource
-      - package: AutoMixV2
-        product: TrackAnalysis
-      - package: AutoMixV2
-        product: MixPlanner
-      - package: AutoMixV2
-        product: AudioEngineCore
-      - package: AutoMixV2
-        product: PlaybackCoordinator
-      - package: AutoMixV2
-        product: MixDiagnostics
-      - package: NeuroMix
-        product: NeuroMixEngine
+      - target: Sonivo
+      - package: LiquidMix
+        product: LiquidMix
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.smoze.sonivo.UnitTests

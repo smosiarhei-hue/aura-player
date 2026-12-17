@@ -66,8 +66,6 @@ final class AutoMixSessionLog {
     }
 
     func event(_ message: String) {
-        // HTDemucs diagnostics remain available even when the verbose log is off.
-        HTDemucsDiagnostics.shared.record(message)
         guard isEnabled else { return }
         append(tag: "EVENT", message)
     }
@@ -275,7 +273,6 @@ final class AutoMixSessionLog {
     private func shortMode(_ mode: TransitionMode) -> String {
         switch mode {
         case .automix: return "automix"
-        case .duet: return "duet"
         case .crossfade: return "xfade"
         case .gapless: return "gapless"
         case .off: return "off"

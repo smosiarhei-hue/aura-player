@@ -34,7 +34,7 @@ class StorageCacheSafetyTests(unittest.TestCase):
         self.assertIn('name.hasPrefix("ym_") || name.hasPrefix("stream_")', self.aligner)
 
     def test_cache_screen_counts_and_removes_all_generated_audio(self):
-        for marker in ('"profiles"', '"neuromix-profiles"', 'name.hasPrefix("ym_")', 'name.hasPrefix("stream_")'):
+        for marker in ('"profiles"', 'name.hasPrefix("ym_")', 'name.hasPrefix("stream_")', 'name.hasPrefix("lmx-")'):
             self.assertIn(marker, self.cache)
         self.assertIn("for file in temporaryAudioFiles", self.cache)
         self.assertIn("InternalAudioCache.isLegacyFileName", self.cache)

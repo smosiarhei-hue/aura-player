@@ -1,8 +1,9 @@
 """Compile and exercise the actual portable PCM DSP, not an imitation of its math."""
 import ctypes as C
 import math
-import os
 from pathlib import Path
+import platform
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -31,6 +32,8 @@ def array(gains):return (C.c_float*N)(*expanded(gains))
 class RealtimeEQTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if platform.system() == 'Windows' or not shutil.which('cc'):
+            raise unittest.SkipTest('POSIX C compiler required')
         cls.tmp = tempfile.TemporaryDirectory()
         wrapper = Path(cls.tmp.name) / 'wrapper.c'
         wrapper.write_text('''
@@ -50,7 +53,7 @@ void process(void *p,float *buffer,unsigned channels,size_t frames,int interleav
 }
 void destroy(void *p) { free(p); }
 ''')
-        lib = Path(cls.tmp.name) / ('eq.dylib' if os.uname().sysname == 'Darwin' else 'eq.so')
+        lib = Path(cls.tmp.name) / ('eq.dylib' if platform.system() == 'Darwin' else 'eq.so')
         subprocess.run(['cc','-std=c11','-O2','-Wall','-Wextra','-Werror','-shared','-fPIC',
                         '-I',str(DSP),str(wrapper),str(DSP / 'RealtimeEQ.c'),'-lm','-o',str(lib)],check=True,capture_output=True)
         cls.lib = C.CDLL(str(lib))

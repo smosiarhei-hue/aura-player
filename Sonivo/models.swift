@@ -6,11 +6,30 @@ import UniformTypeIdentifiers
 enum TransitionMode: String, CaseIterable, Codable, Identifiable, Sendable {
     case gapless = "Gapless (Без пауз)"
     case crossfade = "Кроссфейд"
+    case automix = "AutoMix"
     case off = "Выключено"
-    case automix = "AutoMix Mashup"
-    case duet = "Duet"
 
     var id: String { rawValue }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        self = Self.fromStoredRaw(raw)
+    }
+
+    static func fromStoredRaw(_ raw: String) -> TransitionMode {
+        if let direct = TransitionMode(rawValue: raw) {
+            return direct
+        }
+        switch raw {
+        case "AutoMix Mashup", "Duet":
+            return .automix
+        case "AutoMix (Отключено)":
+            return .off
+        default:
+            return .off
+        }
+    }
 
     var description: String {
         switch self {
@@ -18,17 +37,15 @@ enum TransitionMode: String, CaseIterable, Codable, Identifiable, Sendable {
             return "Мгновенное переключение следующего трека без пауз в оригинальном чистом качестве."
         case .crossfade:
             return "Классическое плавное наложение звука по фиксированному времени."
+        case .automix:
+            return "ИИ-сведение LiquidMixNet v3 (автовыбор 2–16 тактов) + стемы Kim Vocal 2 + бит-грид Beat This!."
         case .off:
             return "Стандартное раздельное воспроизведение треков."
-        case .automix:
-            return "Как Apple Automix: BPM в такт, бас от следующего, мэшап A+B вместе. Шкала и обложка снэпаются на handoff."
-        case .duet:
-            return "Modern Duet: вокал A поверх полного микса B на общей сетке, затем LAND. Нужен beatmatch и совместимый ключ — иначе Automix."
         }
     }
 }
 
-// MARK: - AutoMix DJ Engine (AI & DSP Transition Executor)
+// MARK: - AutoMix DJ Engine (UI Chrome State)
 
 extension Notification.Name {
     static let didTriggerAutoMixDrop = Notification.Name("didTriggerAutoMixDrop")
@@ -43,14 +60,7 @@ final class AutoMixDJEngine {
     var isTransitionActive: Bool = false
     var transitionProgress: Double = 0.0
     var activeStrategyName: String = "GAPLESS"
-    var statusBadge: String? = nil {
-        didSet {
-            if statusBadge == nil {
-                lastSeparationEngine = nil
-            }
-        }
-    }
-    var lastSeparationEngine: String? = nil
+    var statusBadge: String? = nil
     var currentBPM: Double = 0
     var isDropTriggered: Bool = false
     var dropProgress: Double = 0.50
@@ -58,34 +68,17 @@ final class AutoMixDJEngine {
 
     private init() {}
 
-    func notifyDrop(targetTrack: Track?) {
-        // Hard-cut drop stays disabled; mashup uses continuous bass-swap envelopes instead.
-    }
-
     func resetDrop() {
         isDropTriggered = false
         isPostMixActive = false
     }
 
-    func computeVolumesAndEQ(
-        progress: Double,
-        strategy: String = "GAPLESS"
-    ) -> (outgoingVol: Float, incomingVol: Float, outgoingBassCutDB: Float, incomingBassGainDB: Float, filterCutoff: Float) {
-        let p = max(0.0, min(1.0, progress))
-        // Pure Equal-Power Cosine Crossfade for local files (zero bass cut, zero filtering)
-        let outVol = Float(cos(p * (.pi / 2)))
-        let inVol = Float(sin(p * (.pi / 2)))
-        return (outVol, inVol, 0.0, 0.0, 1.0)
-    }
-
-    /// UI badge for the active mashup window (EQ shaping lives in PlayerCore offsets).
-    /// Label text is overwritten by PlayerCore from `MashupLiveStyle.phaseLabel`.
-    func markMashupProgress(_ progress: Double) {
+    func markLiquidMixProgress(_ progress: Double, label: String?, bpm: Double) {
         isTransitionActive = true
         transitionProgress = max(0, min(1, progress))
-        if activeStrategyName != "DUET" {
-            activeStrategyName = "MASHUP"
-        }
+        activeStrategyName = "LIQUIDMIX"
+        statusBadge = label
+        currentBPM = bpm
         dropProgress = progress
         isPostMixActive = progress >= 0.82
     }

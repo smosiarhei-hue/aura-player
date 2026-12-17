@@ -36,12 +36,12 @@ final class SonivoPlaybackAssistant {
         }
 
         if containsAny(command, ["выключи автомикс", "отключи автомикс", "automix off"]) {
-            AutoMixEngineSelectionStore.shared.isV2Enabled = false
+            PlayerCore.shared.transitionMode = .off
             return "AutoMix выключен."
         }
 
         if containsAny(command, ["включи автомикс", "активируй автомикс", "automix on", "start automix"]) {
-            AutoMixEngineSelectionStore.shared.isV2Enabled = true
+            PlayerCore.shared.transitionMode = .automix
             return "AutoMix включён."
         }
 

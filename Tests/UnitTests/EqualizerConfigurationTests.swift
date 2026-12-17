@@ -1,7 +1,9 @@
 import Foundation
+@testable import Sonivo
 import Testing
 
 @Suite("Equalizer configuration")
+@MainActor
 struct EqualizerConfigurationTests {
     @Test("Every preset has compact finite bands inside the UI range")
     func presetRanges() {

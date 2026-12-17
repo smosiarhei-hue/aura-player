@@ -165,12 +165,11 @@ class AntigravitySpecTests(unittest.TestCase):
         self.assertIn("outgoingPlayer.pause()", player_content)
         self.assertIn("CMTimeGetSeconds(activeStreamingPlayer.currentTime())", player_content)
 
-        models_file = self.repo_root / "Sonivo" / "models.swift"
-        models_content = models_file.read_text(encoding="utf-8")
+        curve_file = self.repo_root / "Sonivo" / "Audio" / "CrossfadeCurve.swift"
+        curve_content = curve_file.read_text(encoding="utf-8")
         # Pure Equal-Power Cosine Crossfade for local files (zero bass cut)
-        self.assertIn("let outVol = Float(cos(p * (.pi / 2)))", models_content)
-        self.assertIn("let inVol = Float(sin(p * (.pi / 2)))", models_content)
-        self.assertIn("return (outVol, inVol, 0.0, 0.0, 1.0)", models_content)
+        self.assertIn("let outGain = Float(cos(t * .pi / 2.0))", curve_content)
+        self.assertIn("let inGain = Float(sin(t * .pi / 2.0))", curve_content)
 
     def test_my_wave_start_uses_server_session_not_fake_favorite_playback(self):
         catalog_content = (self.repo_root / "Sonivo" / "sonivocatalog.swift").read_text()
@@ -207,24 +206,9 @@ class AntigravitySpecTests(unittest.TestCase):
 
         player_file = self.repo_root / "Sonivo" / "playercore.swift"
         player_content = player_file.read_text(encoding="utf-8")
-        # PlayerCore stream migration to AVAudioEngine
         self.assertIn("func migrateStreamToAudioEngineIfNeeded()", player_content)
         self.assertIn("VocalIsolationManager.shared.attach(to: vocalUnit)", player_content)
-
-        # The dual-deck engine lives in Packages/AutoMixV2. It cannot depend on app types,
-        # so it exposes the user-EQ node and a master tap, and the app wires its own DSP on.
-        dual_deck_file = (self.repo_root / "Packages" / "AutoMixV2" / "Sources"
-                          / "AudioEngineCore" / "DualDeckAudioEngine.swift")
-        self.assertTrue(dual_deck_file.exists(), "DualDeckAudioEngine.swift missing")
-        dual_content = dual_deck_file.read_text(encoding="utf-8")
-        self.assertIn("let userEQ = AVAudioUnitEQ(numberOfBands: 10)", dual_content)
-        self.assertIn("public var userEQUnit", dual_content)
-        self.assertIn("public func installMasterTap", dual_content)
-
-        bridge_file = self.repo_root / "Sonivo" / "AutoMixV2AppBridge.swift"
-        bridge_content = bridge_file.read_text(encoding="utf-8")
-        self.assertIn("VocalIsolationManager.shared.attach(to: engine.userEQUnit)", bridge_content)
-        self.assertIn("SpectrumAnalyzer.ingest(buffer: buffer, sampleRate: buffer.format.sampleRate)", bridge_content)
+        self.assertIn("SpectrumAnalyzer.ingest(buffer: buffer, sampleRate: rate", player_content)
 
     def test_vocal_isolation_ui_and_visibility(self):
         control_file = self.repo_root / "Sonivo" / "VocalIsolation" / "VocalIsolationControlView.swift"
@@ -450,15 +434,11 @@ class AntigravitySpecTests(unittest.TestCase):
         # 4. Fallback audio quality attempt if preferred quality fails
         self.assertIn("preferredQuality: .standard", player_content)
 
-        # 5. PlaybackCoordinator auto-advance on track end
-        coord_file = self.repo_root / "Packages" / "AutoMixV2" / "Sources" / "PlaybackCoordinator" / "PlaybackCoordinator.swift"
-        coord_content = coord_file.read_text(encoding="utf-8")
-        self.assertIn("try? await self.next()", coord_content)
-
-        # 6. PlaybackCommandRouter fallback to PlayerCore
-        bridge_file = self.repo_root / "Sonivo" / "AutoMixV2AppBridge.swift"
-        bridge_content = bridge_file.read_text(encoding="utf-8")
-        self.assertIn("Falling back to PlayerCore stream.", bridge_content)
+        # 5. PlaybackCommandRouter delegates cleanly to PlayerCore
+        router_file = self.repo_root / "Sonivo" / "PlaybackCommandRouter.swift"
+        router_content = router_file.read_text(encoding="utf-8")
+        self.assertIn("PlayerCore.shared.play(track, newQueue: queue, radio: radio)", router_content)
+        self.assertIn("PlayerCore.shared.next()", router_content)
 
     def test_dj_automix_engine_spec(self):
         dj_dir = self.repo_root / "Sonivo" / "DJAutoMixEngine"

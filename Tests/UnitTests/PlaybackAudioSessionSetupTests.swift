@@ -1,7 +1,7 @@
 // Path: Tests/UnitTests/PlaybackAudioSessionSetupTests.swift
 
-import AudioEngineCore
 import Foundation
+@testable import Sonivo
 import Testing
 
 @Suite("Playback audio session setup")
