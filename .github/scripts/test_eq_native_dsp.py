@@ -116,7 +116,7 @@ import AudioToolbox
 '''
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp);(p/'Checks.swift').write_text(fixture)
-            cmd=['swiftc','-swift-version','6','-O','-parse-as-library',str(ROOT/'Packages/AutoMixV2/Sources/AudioEngineCore/EQHeadroom.swift'),str(p/'Checks.swift'),'-o',str(p/'checks')]
+            cmd=['swiftc','-swift-version','6','-O','-parse-as-library',str(ROOT/'Sonivo/Audio/EQHeadroom.swift'),str(p/'Checks.swift'),'-o',str(p/'checks')]
             build=subprocess.run(cmd,capture_output=True,text=True,timeout=180)
             self.assertEqual(build.returncode,0,build.stderr[-12000:])
             run=subprocess.run([str(p/'checks')],capture_output=True,text=True,timeout=120)

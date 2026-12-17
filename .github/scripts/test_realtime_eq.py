@@ -320,7 +320,7 @@ void destroy(void *p) { free(p); }
     def test_stream_and_native_integration_safety(self):
         core=(ROOT/'Sonivo/playercore.swift').read_text()
         tap=(ROOT/'Sonivo/streambeat.swift').read_text()
-        session=(ROOT/'Packages/AutoMixV2/Sources/AudioEngineCore/PlaybackAudioSessionSetup.swift').read_text()
+        session=(ROOT/'Sonivo/Audio/PlaybackAudioSessionSetup.swift').read_text()
         source=(DSP/'StreamAudioProbe.c').read_text()
         self.assertNotIn('VocalIsolationManager.processBuffer(buffer)',core)
         self.assertIn('engine.connect(vocalUnit, to: engine.outputNode',core)

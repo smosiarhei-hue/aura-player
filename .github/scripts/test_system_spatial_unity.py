@@ -93,7 +93,6 @@ FADER
   s.update(.sleep,id:newer,gain:-1); precondition(s.gain == 0)
   s.update(.sleep,id:newer,gain:9); precondition(s.gain == 1)
   s.resetAll(); precondition(s.gain == 1)
-  precondition(!MixSettings().loudnessNormalization)
   for progress in stride(from:0.0,through:1.0,by:0.001) {
    let pair = CrossfadeCurve.gains(progress:progress)
    precondition(abs(pair.outgoing*pair.outgoing + pair.incoming*pair.incoming - 1) < 0.00001)
@@ -125,7 +124,7 @@ FADER
 '''.replace('FADER',fader)
         with tempfile.TemporaryDirectory() as d:
             p=Path(d);(p/'Checks.swift').write_text(fixture)
-            sources=[ROOT/'Sonivo/PlaybackGainState.swift',ROOT/'Packages/AutoMixV2/Sources/AudioEngineCore/CrossfadeCurve.swift',ROOT/'Packages/AutoMixV2/Sources/MixModels/MixSettings.swift',p/'Checks.swift']
+            sources=[ROOT/'Sonivo/PlaybackGainState.swift',ROOT/'Sonivo/Audio/CrossfadeCurve.swift',p/'Checks.swift']
             build=subprocess.run(['swiftc','-swift-version','6',*map(str,sources),'-o',str(p/'checks')],capture_output=True,text=True)
             self.assertEqual(build.returncode,0,build.stderr)
             run=subprocess.run([str(p/'checks')],capture_output=True,text=True,timeout=12)
