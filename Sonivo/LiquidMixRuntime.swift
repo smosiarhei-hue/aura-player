@@ -292,18 +292,8 @@ final class LiquidMixRuntime {
 
     private static func fetchLyricCuesWithTimeout(for track: Track, duration: Double) async -> LiquidMixLyricCues {
         await withTaskGroup(of: LiquidMixLyricCues?.self) { group in
-            group.addTask { @MainActor in
-                guard let lyrics = try? await LyricsService.shared.fetchLyrics(for: track) else {
-                    return nil
-                }
-                let mapped = lyrics.lines.map { line in
-                    (startSec: line.startTime, endSec: line.endTime, text: line.text)
-                }
-                return LiquidMixAnalyzer.extractLyricCues(
-                    lines: mapped,
-                    isSynchronized: lyrics.isSynchronized,
-                    trackDurationSec: duration
-                )
+            group.addTask {
+                await Self.extractLyricCuesOnMain(for: track, duration: duration)
             }
             group.addTask {
                 try? await Task.sleep(for: .seconds(2.0))
@@ -313,5 +303,19 @@ final class LiquidMixRuntime {
             group.cancelAll()
             return first ?? LiquidMixLyricCues()
         }
+    }
+
+    private static func extractLyricCuesOnMain(for track: Track, duration: Double) async -> LiquidMixLyricCues? {
+        guard let lyrics = try? await LyricsService.shared.fetchLyrics(for: track) else {
+            return nil
+        }
+        let mapped = lyrics.lines.map { line in
+            (startSec: line.startTime, endSec: line.endTime, text: line.text)
+        }
+        return LiquidMixAnalyzer.extractLyricCues(
+            lines: mapped,
+            isSynchronized: lyrics.isSynchronized,
+            trackDurationSec: duration
+        )
     }
 }
