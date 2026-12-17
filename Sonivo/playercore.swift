@@ -1897,12 +1897,11 @@ final class PlayerCore {
         )
         if isLiquidMixTransitionMode, isPlaying, !isTransitioning,
            let current = currentTrack, let target = peekNext(auto: false) {
-            scheduleSimpleCrossfade(
+            scheduleSimpleTransition(
                 current: current,
                 nextTrack: target,
                 blendDuration: 3.5,
                 incomingStart: 0,
-                badge: "Echo Out · Quick Drop",
                 safeAutomixFallback: true
             )
             return
@@ -2892,7 +2891,7 @@ final class PlayerCore {
                 baked.volume = done ? 0 : stemGain
                 song.volume = done ? 1 : dryGain
                 guard done else { return }
-        runOnLandGlideEnd(baked: baked)
+                self.runOnLandGlideEnd(baked: baked)
             }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -3007,7 +3006,9 @@ final class PlayerCore {
                 }
             }
 
-            if LiquidMixRuntime.shared.preparedPair == (current.id, nextTrack.id),
+            if let pair = LiquidMixRuntime.shared.preparedPair,
+               pair.outgoingID == current.id,
+               pair.incomingID == nextTrack.id,
                let plan = LiquidMixRuntime.shared.preparedPlan,
                !plan.shouldMix {
                 return
