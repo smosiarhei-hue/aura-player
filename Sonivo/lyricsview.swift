@@ -7,7 +7,10 @@ struct LyricsView: View {
     let lyrics: Lyrics?
     let isLoading: Bool
     var player: ActivePlayerPresentation = .shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showAddCustomLyrics = false
+    @State private var amllFailed = false
+    @State private var spectrum = SpectrumAnalyzer.shared
 
     var body: some View {
         Group {
@@ -23,6 +26,33 @@ struct LyricsView: View {
                            candidateTitle: lyricsTitle, candidateArtist: lyrics.artist) {
                         // Title mismatch guard during track transition
                         SonivoLoadingState(title: "Загрузка текста…")
+                    } else if lyrics.isSynchronized && !UIAccessibility.isVoiceOverRunning && !reduceMotion && !amllFailed {
+                        ZStack(alignment: .topTrailing) {
+                            AMLLLyricsView(
+                                lyrics: lyrics,
+                                player: player,
+                                failed: $amllFailed,
+                                artworkImage: player.displayTrack.flatMap { LibraryStore.cachedArtworkImage(for: $0) },
+                                bassEnergy: player.isPlaying ? CGFloat(min(1, max(0, spectrum.dynamicBass))) : 0,
+                                showsMeshBackground: true,
+                                bottomPadding: 56
+                            )
+                            .ignoresSafeArea(edges: .bottom)
+
+                            Button {
+                                Haptics.tap(.light)
+                                showAddCustomLyrics = true
+                            } label: {
+                                Label("Изменить текст", systemImage: "square.and.pencil")
+                                    .font(SN.text(.caption, .semibold))
+                                    .foregroundStyle(.white.opacity(0.88))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(.ultraThinMaterial, in: Capsule())
+                            }
+                            .padding(.top, 10)
+                            .padding(.trailing, 16)
+                        }
                     } else {
                         TypographyLyricsView(lyrics: lyrics, player: player,
                             onEditLyrics: { showAddCustomLyrics = true })
@@ -31,6 +61,7 @@ struct LyricsView: View {
                     EmptyLyricsState(player: player, onAddLyrics: { showAddCustomLyrics = true })
                 }
         }
+        .onChange(of: lyrics?.lines.first?.id) { _, _ in amllFailed = false }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .sheet(isPresented: $showAddCustomLyrics) {
             if let track = player.displayTrack {
@@ -437,7 +468,7 @@ struct AddCustomLyricsSheet: View {
                     .padding(.horizontal, 20)
 
                     if isDynamic {
-                        Text("Для караоке нужны настоящие LRC-таймкоды. Без них текст останется обычным — авторазметка по длительности отключена.")
+                        Text("Для караоке нужны настоящие LRC или TTML-таймкоды. Без них текст останется обычным — авторазметка по длительности отключена.")
                             .font(SN.text(.caption2))
                             .foregroundStyle(.white.opacity(0.55))
                             .padding(.horizontal, 22)
@@ -454,7 +485,7 @@ struct AddCustomLyricsSheet: View {
 
                         if lyricsInput.isEmpty {
                             Text(isDynamic
-                                ? "Вставьте текст песни или LRC файл с таймкодами:\n[00:12.30] Первая строка...\n[00:15.80] Вторая строка..."
+                                ? "Вставьте LRC или Apple Music / AMLL TTML (<tt ...>) с таймкодами:\n[00:12.30] Первая строка...\n[00:15.80] Вторая строка..."
                                 : "Вставьте или введите текст песни построчно...")
                                 .font(SN.text(.body))
                                 .foregroundStyle(.white.opacity(0.35))

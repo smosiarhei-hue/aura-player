@@ -69,9 +69,12 @@ nonisolated enum LyricsMatchPolicy {
               duration <= 0 || starts.allSatisfy({ $0 < duration + 1 }) else { return plain(lyrics) }
         var lines: [LyricsLine] = []
         for (index, line) in lyrics.lines.enumerated() {
-            let next = index + 1 < lyrics.lines.count ? lyrics.lines[index + 1].startTime : nil
-            var end = line.endTime ?? next ?? (line.startTime + 4)
-            if let next, next > line.startTime { end = min(end, next) }
+            let nextSameLayer = lyrics.lines[(index + 1)...]
+                .first(where: { $0.isBG == line.isBG && $0.isDuet == line.isDuet })?.startTime
+            var end = line.endTime ?? nextSameLayer ?? (line.startTime + 4)
+            if !line.hasRealWordTimings, let nextSameLayer, nextSameLayer > line.startTime {
+                end = min(end, nextSameLayer)
+            }
             if duration > line.startTime { end = min(end, duration) }
             guard end.isFinite, end > line.startTime else { return plain(lyrics) }
             let words: [LyricsWord]? = line.hasRealWordTimings ? line.words?.compactMap { word in
@@ -80,10 +83,26 @@ nonisolated enum LyricsMatchPolicy {
             } : nil
             // Keep the complete line text if any malformed word fragment was dropped.
             let completeWords = words?.count == line.words?.count ? words : nil
-            lines.append(LyricsLine(text: line.text, startTime: line.startTime, endTime: end, words: completeWords))
+            lines.append(LyricsLine(
+                text: line.text,
+                startTime: line.startTime,
+                endTime: end,
+                words: completeWords,
+                isBG: line.isBG,
+                isDuet: line.isDuet,
+                translatedText: line.translatedText,
+                romanText: line.romanText
+            ))
         }
-        return Lyrics(title: lyrics.title, artist: lyrics.artist, lines: lines,
-                      isSyllable: lines.contains { $0.hasRealWordTimings }, offset: lyrics.offset, sourceName: lyrics.sourceName)
+        return Lyrics(
+            title: lyrics.title,
+            artist: lyrics.artist,
+            lines: lines,
+            isSyllable: lines.contains { $0.hasRealWordTimings },
+            offset: lyrics.offset,
+            sourceName: lyrics.sourceName,
+            rawTTML: lyrics.rawTTML
+        )
     }
 
     static func isLegacyEstimatedLRC(_ lyrics: Lyrics, duration: Double) -> Bool {

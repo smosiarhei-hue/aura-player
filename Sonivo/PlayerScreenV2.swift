@@ -447,13 +447,6 @@ struct PlayerScreenV2: View {
                 inlineLyricsStage(width: width, height: height)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipped()
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        revealLyricsControls()
-                    }
-                    .simultaneousGesture(DragGesture(minimumDistance: 5)
-                        .onChanged { _ in lyricsControlsHideTask?.cancel() }
-                        .onEnded { _ in scheduleLyricsControlsHide() })
 
                 // Apple Music Sing real-time vocal isolation slider in lyrics mode
                 VocalIsolationControlView()
@@ -866,35 +859,61 @@ struct PlayerScreenV2: View {
     private func inlineLyricsStage(width: CGFloat, height: CGFloat) -> some View {
         VStack(spacing: 0) {
             if lyricsLoading {
-                Spacer()
-                ProgressView()
-                    .tint(.white)
-                Text("Загрузка текста…")
-                    .font(SN.text(.subheadline, .medium))
-                    .foregroundStyle(.white.opacity(0.70))
-                Spacer()
+                VStack(spacing: 12) {
+                    Spacer()
+                    ProgressView()
+                        .tint(.white)
+                    Text("Загрузка текста…")
+                        .font(SN.text(.subheadline, .medium))
+                        .foregroundStyle(.white.opacity(0.70))
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture { revealLyricsControls() }
             } else if let lyrics, !lyrics.lines.isEmpty {
                 if lyrics.isSynchronized && !lyricsVoiceOver && !reduceMotion && !amllFailed {
-                    AMLLLyricsView(lyrics: lyrics, player: player, failed: $amllFailed)
-                        .id(lyrics.lines.first?.id)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    AMLLLyricsView(
+                        lyrics: lyrics,
+                        player: player,
+                        failed: $amllFailed,
+                        artworkImage: currentArtworkImage ?? track.flatMap { artworkImage(for: $0) },
+                        bassEnergy: bassEnergy,
+                        showsMeshBackground: !isFullScreenVideoShot,
+                        bottomPadding: lyricsControlsVisible ? 24 : 72,
+                        onTapEmpty: { revealLyricsControls() },
+                        onUserScroll: {
+                            lyricsControlsHideTask?.cancel()
+                            scheduleLyricsControlsHide()
+                        }
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     TypographyLyricsView(lyrics: lyrics, player: player, showsSource: true)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                        .onTapGesture { revealLyricsControls() }
+                        .simultaneousGesture(DragGesture(minimumDistance: 5)
+                            .onChanged { _ in lyricsControlsHideTask?.cancel() }
+                            .onEnded { _ in scheduleLyricsControlsHide() })
                 }
             } else {
-                Spacer()
-                Image(systemName: "quote.bubble")
-                    .font(.system(size: 30, weight: .light))
-                    .foregroundStyle(.white.opacity(0.40))
-                Text("Текст песни отсутствует")
-                    .font(.system(size: 25, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.82))
-                Spacer()
+                VStack(spacing: 12) {
+                    Spacer()
+                    Image(systemName: "quote.bubble")
+                        .font(.system(size: 30, weight: .light))
+                        .foregroundStyle(.white.opacity(0.40))
+                    Text("Текст песни отсутствует")
+                        .font(.system(size: 25, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.82))
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture { revealLyricsControls() }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(Rectangle())
     }
 
     private var closeLyricsButton: some View {

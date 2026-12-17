@@ -460,7 +460,7 @@ public enum LiquidMixTransitionRenderer {
                 inVocL *= vgIn; inVocR *= vgIn
             }
 
-            let riserSample = riser?.processFrame(t: t, dropT: dropT) ?? (0, 0)
+            let riserSample: (l: Float, r: Float) = riser?.processFrame(t: t, dropT: dropT) ?? (l: 0, r: 0)
             let mixL = outInstL + outVocL + inInstL + inVocL + riserSample.l
             let mixR = outInstR + outVocR + inInstR + inVocR + riserSample.r
             let out = limiter.process(rawL: mixL, rawR: mixR)

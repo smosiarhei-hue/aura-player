@@ -119,13 +119,13 @@ public actor LiquidMixEncoderEngine {
 
         let outVocal = Self.meanSeqCol(outgoing.seqOut, col: 128, from: Self.steps - 24, to: Self.steps)
         let inVocal = Self.meanSeqCol(incoming.seqIn, col: 128, from: 0, to: 24)
-        let pairSeed = abs(
-            Int(truncatingIfNeeded: Int64(round(outgoing.bpm * 10)) &* 31
-                ^ Int64(outgoing.keyIndex) &* 131
-                ^ Int64(round(incoming.bpm * 10)) &* 997
-                ^ Int64(incoming.keyIndex) &* 4099
-                ^ Int64(recentStyles?.count ?? 0))
-        )
+        let s1: Int64 = Int64(round(outgoing.bpm * 10)) &* 31
+        let s2: Int64 = Int64(outgoing.keyIndex) &* 131
+        let s3: Int64 = Int64(round(incoming.bpm * 10)) &* 997
+        let s4: Int64 = Int64(incoming.keyIndex) &* 4099
+        let s5: Int64 = Int64(recentStyles?.count ?? 0)
+        let seedXor: Int64 = ((s1 ^ s2) ^ (s3 ^ s4)) ^ s5
+        let pairSeed = abs(Int(truncatingIfNeeded: seedXor))
 
         let probs = Self.softmaxWithTemperature(style, temperature: 1.0)
         let pick = Self.selectDiverseStyle(

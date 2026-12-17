@@ -44,6 +44,7 @@ final class LyricsService {
         }
 
         // Fetch sources concurrently for optimal speed, reliability, and coverage
+        async let amllTask = AMLLTTMLClient.fetch(for: track)
         async let musixmatchTask = fetchMusixmatchLyrics(for: track)
         async let yandexTask = fetchYandexLyrics(for: track)
         async let lrcTask = fetchLRCLib(for: track)
@@ -51,13 +52,24 @@ final class LyricsService {
 
         let yandexLyrics = await yandexTask
         // Exact catalog track ID wins over third-party timestamps for another edit.
-        // Do not wait for unrelated plain-text sources before displaying valid LRC.
+        // Upgrade line-only Yandex LRC to verified AMLL syllable TTML when texts agree.
         if let yandexLyrics, yandexLyrics.isSynchronized {
+            if !yandexLyrics.hasDynamicWordTimings,
+               let amll = await amllTask,
+               amll.isSynchronized,
+               LyricsMatchPolicy.agreesWithOfficialText(amll, official: yandexLyrics) {
+                cache[key] = amll
+                return amll
+            }
             cache[key] = yandexLyrics
             return yandexLyrics
         }
         let musixmatchResult = await musixmatchTask
         let lrcResult = await lrcTask
+        let amllResult = await amllTask
+        let amllLyrics = amllResult.flatMap {
+            LyricsMatchPolicy.agreesWithOfficialText($0, official: yandexLyrics) ? $0 : nil
+        }
         let musixmatchLyrics = musixmatchResult.flatMap {
             LyricsMatchPolicy.agreesWithOfficialText($0, official: yandexLyrics) ? $0 : nil
         }
@@ -65,10 +77,21 @@ final class LyricsService {
             LyricsMatchPolicy.agreesWithOfficialText($0, official: yandexLyrics) ? $0 : nil
         }
 
+        // Verified AMLL syllable TTML takes precedence when official Yandex LRC is absent.
+        if let amllLyrics, amllLyrics.hasDynamicWordTimings {
+            cache[key] = amllLyrics
+            return amllLyrics
+        }
+
         // Verified source words are a fallback when catalog LRC is unavailable.
         if let musixmatchLyrics, musixmatchLyrics.hasDynamicWordTimings {
             cache[key] = musixmatchLyrics
             return musixmatchLyrics
+        }
+
+        if let amllLyrics, amllLyrics.isSynchronized {
+            cache[key] = amllLyrics
+            return amllLyrics
         }
 
         // 3. Musixmatch line-synchronized subtitle fallback.
@@ -530,6 +553,14 @@ final class LyricsService {
 
     func parseCustomLyrics(_ rawText: String, track: Track) -> Lyrics {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // 0. Проверяем, содержит ли текст формат Apple Music / AMLL TTML
+        if trimmed.contains("<tt") && trimmed.contains("</tt>") {
+            let parsed = TTMLParser.parse(trimmed, title: track.title, artist: track.artist, sourceName: "Пользовательский (TTML)")
+            if parsed.isSynchronized {
+                return LyricsMatchPolicy.validatedTimings(parsed, duration: track.duration)
+            }
+        }
 
         // 1. Проверяем, содержит ли текст таймкоды LRC формата [mm:ss.xx]
         if trimmed.contains("[") && trimmed.contains("]") {

@@ -14,12 +14,29 @@ nonisolated struct LyricsLine: Equatable, Identifiable, Sendable {
     let startTime: TimeInterval
     var endTime: TimeInterval?
     let words: [LyricsWord]?
+    let isBG: Bool
+    let isDuet: Bool
+    let translatedText: String?
+    let romanText: String?
 
-    init(text: String, startTime: TimeInterval, endTime: TimeInterval? = nil, words: [LyricsWord]? = nil) {
+    init(
+        text: String,
+        startTime: TimeInterval,
+        endTime: TimeInterval? = nil,
+        words: [LyricsWord]? = nil,
+        isBG: Bool = false,
+        isDuet: Bool = false,
+        translatedText: String? = nil,
+        romanText: String? = nil
+    ) {
         self.text = text
         self.startTime = startTime
         self.endTime = endTime
         self.words = words
+        self.isBG = isBG
+        self.isDuet = isDuet
+        self.translatedText = translatedText
+        self.romanText = romanText
     }
 }
 
@@ -30,8 +47,9 @@ nonisolated struct Lyrics: Equatable, Sendable {
     let isSyllable: Bool
     let offset: TimeInterval
     let sourceName: String
+    let rawTTML: String?
 
-    static let empty = Lyrics(title: nil, artist: nil, lines: [], isSyllable: false, offset: 0, sourceName: "")
+    static let empty = Lyrics(title: nil, artist: nil, lines: [], isSyllable: false, offset: 0, sourceName: "", rawTTML: nil)
 
     init(
         title: String? = nil,
@@ -39,7 +57,8 @@ nonisolated struct Lyrics: Equatable, Sendable {
         lines: [LyricsLine],
         isSyllable: Bool = false,
         offset: TimeInterval = 0,
-        sourceName: String = "Яндекс Музыка"
+        sourceName: String = "Яндекс Музыка",
+        rawTTML: String? = nil
     ) {
         self.title = title
         self.artist = artist
@@ -47,6 +66,7 @@ nonisolated struct Lyrics: Equatable, Sendable {
         self.isSyllable = isSyllable
         self.offset = offset
         self.sourceName = sourceName
+        self.rawTTML = rawTTML
     }
 
     /// True when lines carry real timestamps (line- or word-sync); false for plain/static text.
@@ -238,5 +258,268 @@ nonisolated enum LRCParser {
         let secStr = String(text[secR]).replacingOccurrences(of: ":", with: ".")
         let seconds = Double(secStr) ?? 0
         return minutes * 60.0 + seconds
+    }
+}
+
+// MARK: - Apple Music / AMLL TTML Parser
+
+nonisolated enum TTMLParser {
+    static func parse(_ ttml: String, title: String? = nil, artist: String? = nil, sourceName: String = "AMLL TTML") -> Lyrics {
+        let trimmed = ttml.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8) else { return .empty }
+        let delegate = ParserDelegate()
+        let xml = XMLParser(data: data)
+        xml.delegate = delegate
+        xml.shouldProcessNamespaces = false
+        guard xml.parse(), !delegate.lines.isEmpty else { return .empty }
+
+        var sorted = delegate.lines
+        sorted.sort { lhs, rhs in
+            if lhs.startTime != rhs.startTime { return lhs.startTime < rhs.startTime }
+            if lhs.isBG != rhs.isBG { return !lhs.isBG }
+            return false
+        }
+        let isSyllable = sorted.contains { $0.hasRealWordTimings }
+        return Lyrics(
+            title: title,
+            artist: artist,
+            lines: sorted,
+            isSyllable: isSyllable,
+            offset: 0,
+            sourceName: sourceName,
+            rawTTML: trimmed
+        )
+    }
+
+    static func parseTimestamp(_ raw: String?) -> TimeInterval? {
+        guard let raw else { return nil }
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return nil }
+        if s.hasSuffix("ms"), let ms = Double(s.dropLast(2)), ms.isFinite, ms >= 0 {
+            return ms / 1000.0
+        }
+        if s.hasSuffix("s"), let sec = Double(s.dropLast()), sec.isFinite, sec >= 0 {
+            return sec
+        }
+        let parts = s.split(separator: ":")
+        switch parts.count {
+        case 1:
+            guard let v = Double(parts[0]), v.isFinite, v >= 0 else { return nil }
+            return v
+        case 2:
+            guard let m = Double(parts[0]), let sec = Double(parts[1]), m.isFinite, sec.isFinite else { return nil }
+            return max(0, m * 60.0 + sec)
+        case 3:
+            guard let h = Double(parts[0]), let m = Double(parts[1]), let sec = Double(parts[2]),
+                  h.isFinite, m.isFinite, sec.isFinite else { return nil }
+            return max(0, h * 3600.0 + m * 60.0 + sec)
+        default:
+            return nil
+        }
+    }
+
+    private nonisolated final class ParserDelegate: NSObject, XMLParserDelegate {
+        private nonisolated struct WordDraft {
+            var text: String
+            let start: TimeInterval
+            let end: TimeInterval
+        }
+
+        private nonisolated enum SpanKind {
+            case word(start: TimeInterval, end: TimeInterval, buffer: String)
+            case bg(start: TimeInterval?, end: TimeInterval?, text: String, words: [WordDraft])
+            case translation(buffer: String)
+            case roman(buffer: String)
+            case ignored
+        }
+
+        var lines: [LyricsLine] = []
+        private var primaryAgent: String?
+        private var inParagraph = false
+        private var pStart: TimeInterval = 0
+        private var pEnd: TimeInterval?
+        private var pIsDuet = false
+        private var pMainText = ""
+        private var pMainWords: [WordDraft] = []
+        private var pTranslation = ""
+        private var pRoman = ""
+        private var pBGLines: [LyricsLine] = []
+        private var spanStack: [SpanKind] = []
+
+        func parser(
+            _ parser: XMLParser,
+            didStartElement elementName: String,
+            namespaceURI: String?,
+            qualifiedName qName: String?,
+            attributes attributeDict: [String: String]
+        ) {
+            let tag = localName(elementName)
+            if tag == "p" {
+                guard let begin = TTMLParser.parseTimestamp(attributeDict["begin"]) else {
+                    inParagraph = false
+                    return
+                }
+                inParagraph = true
+                pStart = begin
+                pEnd = TTMLParser.parseTimestamp(attributeDict["end"])
+                let agent = attributeDict["ttm:agent"] ?? attributeDict["agent"]
+                if let agent, !agent.isEmpty {
+                    if primaryAgent == nil { primaryAgent = agent }
+                    pIsDuet = (agent != primaryAgent)
+                } else {
+                    pIsDuet = false
+                }
+                pMainText = ""
+                pMainWords = []
+                pTranslation = ""
+                pRoman = ""
+                pBGLines = []
+                spanStack = []
+                return
+            }
+
+            guard inParagraph, tag == "span" else { return }
+            let role = (attributeDict["ttm:role"] ?? attributeDict["role"] ?? "").lowercased()
+            if role == "x-bg" {
+                spanStack.append(.bg(
+                    start: TTMLParser.parseTimestamp(attributeDict["begin"]),
+                    end: TTMLParser.parseTimestamp(attributeDict["end"]),
+                    text: "",
+                    words: []
+                ))
+            } else if role == "x-translation" {
+                spanStack.append(.translation(buffer: ""))
+            } else if role == "x-roman" {
+                spanStack.append(.roman(buffer: ""))
+            } else if let s = TTMLParser.parseTimestamp(attributeDict["begin"]),
+                      let e = TTMLParser.parseTimestamp(attributeDict["end"]), e > s {
+                spanStack.append(.word(start: s, end: e, buffer: ""))
+            } else {
+                spanStack.append(.ignored)
+            }
+        }
+
+        func parser(_ parser: XMLParser, foundCharacters string: String) {
+            guard inParagraph, !string.isEmpty else { return }
+            if let lastIdx = spanStack.indices.last {
+                switch spanStack[lastIdx] {
+                case .word(let s, let e, let buf):
+                    spanStack[lastIdx] = .word(start: s, end: e, buffer: buf + string)
+                case .bg(let s, let e, let txt, let w):
+                    spanStack[lastIdx] = .bg(start: s, end: e, text: txt + string, words: w)
+                case .translation(let buf):
+                    spanStack[lastIdx] = .translation(buffer: buf + string)
+                case .roman(let buf):
+                    spanStack[lastIdx] = .roman(buffer: buf + string)
+                case .ignored:
+                    break
+                }
+            } else {
+                pMainText += string
+            }
+        }
+
+        func parser(
+            _ parser: XMLParser,
+            didEndElement elementName: String,
+            namespaceURI: String?,
+            qualifiedName qName: String?
+        ) {
+            let tag = localName(elementName)
+            if tag == "span", inParagraph, let finished = spanStack.popLast() {
+                switch finished {
+                case .word(let s, let e, let buf):
+                    if let parentIdx = spanStack.indices.last,
+                       case .bg(let bs, let be, let btxt, var bw) = spanStack[parentIdx] {
+                        bw.append(WordDraft(text: buf, start: s, end: e))
+                        spanStack[parentIdx] = .bg(start: bs, end: be, text: btxt + buf, words: bw)
+                    } else {
+                        pMainWords.append(WordDraft(text: buf, start: s, end: e))
+                        pMainText += buf
+                    }
+                case .bg(let bs, let be, let btxt, let bw):
+                    let clean = collapseWhitespace(btxt)
+                    if !clean.isEmpty {
+                        let start = bs ?? bw.first?.start ?? pStart
+                        let end = be ?? bw.last?.end ?? pEnd ?? (start + 2.0)
+                        let merged = buildWords(from: bw, cleanText: clean)
+                        pBGLines.append(LyricsLine(
+                            text: clean,
+                            startTime: start,
+                            endTime: max(start + 0.05, end),
+                            words: merged,
+                            isBG: true,
+                            isDuet: pIsDuet
+                        ))
+                    }
+                case .translation(let buf):
+                    let clean = collapseWhitespace(buf)
+                    if !clean.isEmpty { pTranslation = clean }
+                case .roman(let buf):
+                    let clean = collapseWhitespace(buf)
+                    if !clean.isEmpty { pRoman = clean }
+                case .ignored:
+                    break
+                }
+                return
+            }
+
+            if tag == "p", inParagraph {
+                inParagraph = false
+                let clean = collapseWhitespace(pMainText)
+                if !clean.isEmpty {
+                    let start = pMainWords.first.map { min(pStart, $0.start) } ?? pStart
+                    let end = max(start + 0.05, pEnd ?? pMainWords.last?.end ?? (start + 3.0))
+                    let merged = buildWords(from: pMainWords, cleanText: clean)
+                    lines.append(LyricsLine(
+                        text: clean,
+                        startTime: start,
+                        endTime: end,
+                        words: merged,
+                        isBG: false,
+                        isDuet: pIsDuet,
+                        translatedText: pTranslation.isEmpty ? nil : pTranslation,
+                        romanText: pRoman.isEmpty ? nil : pRoman
+                    ))
+                    lines.append(contentsOf: pBGLines)
+                }
+            }
+        }
+
+        private func localName(_ raw: String) -> String {
+            if let colon = raw.lastIndex(of: ":") {
+                return String(raw[raw.index(after: colon)...]).lowercased()
+            }
+            return raw.lowercased()
+        }
+
+        private func collapseWhitespace(_ raw: String) -> String {
+            raw.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        private func buildWords(from drafts: [WordDraft], cleanText: String) -> [LyricsWord]? {
+            guard !drafts.isEmpty else { return nil }
+            let actual = drafts.flatMap { draft in
+                draft.text.filter { !$0.isWhitespace }.map {
+                    (ch: $0, start: draft.start, end: draft.end)
+                }
+            }
+            guard actual.map(\.ch) == Array(cleanText.filter { !$0.isWhitespace }) else { return nil }
+            var cursor = 0
+            var words: [LyricsWord] = []
+            for token in cleanText.split(whereSeparator: \.isWhitespace) {
+                let count = token.count
+                guard count > 0, cursor + count <= actual.count else { return nil }
+                words.append(LyricsWord(
+                    text: String(token),
+                    startTime: actual[cursor].start,
+                    endTime: actual[cursor + count - 1].end
+                ))
+                cursor += count
+            }
+            let probe = LyricsLine(text: cleanText, startTime: 0, words: words)
+            return cursor == actual.count && probe.hasRealWordTimings ? words : nil
+        }
     }
 }
