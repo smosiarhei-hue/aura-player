@@ -82,16 +82,19 @@ class AMLLLyricsModeTests(unittest.TestCase):
             'AMLLLyricsView(',
             'artworkImage:',
             'bassEnergy: bassEnergy',
-            'showsMeshBackground: !isFullScreenVideoShot',
+            'showsMeshBackground: false',
             'onTapEmpty: { revealLyricsControls() }',
             'onUserScroll:',
         ]:
             self.assertIn(token, inline_stage)
+        self.assertIn('.blur(radius: 36)', player)
+        self.assertIn('.fill(.regularMaterial)', player)
 
         sheet = (ROOT / 'Sonivo/lyricsview.swift').read_text(encoding='utf-8')
         for token in [
             'AMLLLyricsView(',
-            'showsMeshBackground: true',
+            'showsMeshBackground: false',
+            '.blur(radius: 36)',
             'TypographyLyricsView(lyrics: lyrics, player: player,',
             'Изменить текст',
         ]:

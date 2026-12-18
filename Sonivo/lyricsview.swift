@@ -34,7 +34,7 @@ struct LyricsView: View {
                                 failed: $amllFailed,
                                 artworkImage: player.displayTrack.flatMap { LibraryStore.cachedArtworkImage(for: $0) },
                                 bassEnergy: player.isPlaying ? CGFloat(min(1, max(0, spectrum.dynamicBass))) : 0,
-                                showsMeshBackground: true,
+                                showsMeshBackground: false,
                                 bottomPadding: 56
                             )
                             .ignoresSafeArea(edges: .bottom)
@@ -69,13 +69,33 @@ struct LyricsView: View {
             }
         }
         .background {
-            ZStack {
-                Color(red: 0.047, green: 0.051, blue: 0.071).ignoresSafeArea()
-                RadialGradient(colors: [SN.accent.opacity(0.16), .clear],
-                    center: .trailing, startRadius: 0, endRadius: 550)
-                    .ignoresSafeArea()
-                Color.black.opacity(0.45).ignoresSafeArea()
+            GeometryReader { geo in
+                ZStack {
+                    Color(red: 0.047, green: 0.051, blue: 0.071)
+                    RadialGradient(colors: [SN.accent.opacity(0.16), .clear],
+                        center: .trailing, startRadius: 0, endRadius: 550)
+                    if let track = player.displayTrack {
+                        Group {
+                            if let artwork = LibraryStore.memoryCachedArtworkImage(for: track) {
+                                Image(uiImage: artwork)
+                                    .resizable().scaledToFill()
+                            } else if let raw = track.coverURL, let url = URL(string: raw) {
+                                AsyncImage(url: url) { phase in
+                                    if let image = phase.image {
+                                        image.resizable().scaledToFill()
+                                    } else {
+                                        Color.clear
+                                    }
+                                }
+                            }
+                        }
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped().scaleEffect(1.20).blur(radius: 36)
+                    }
+                    Color.black.opacity(0.46)
+                }
             }
+            .ignoresSafeArea()
         }
         .preferredColorScheme(.dark)
         .task { await player.observeTimeline() }

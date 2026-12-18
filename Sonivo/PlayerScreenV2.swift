@@ -171,14 +171,25 @@ struct PlayerScreenV2: View {
                         .opacity(isFullScreenVideoShot ? 1 : (showLyricsMode ? 0.28 : 1))
                         .clipped()
 
-                    if showLyricsMode && !isFullScreenVideoShot, let track,
-                       let artwork = artworkImage(for: track) {
-                        Image(uiImage: artwork)
-                            .resizable().scaledToFill()
-                            .frame(width: totalWidth, height: totalHeight)
-                            .clipped().scaleEffect(1.15).blur(radius: 26)
-                            .overlay(Color.black.opacity(0.56))
-                            .clipped().allowsHitTesting(false).accessibilityHidden(true)
+                    if showLyricsMode && !isFullScreenVideoShot, let track {
+                        Group {
+                            if let artwork = artworkImage(for: track) {
+                                Image(uiImage: artwork)
+                                    .resizable().scaledToFill()
+                            } else if let raw = track.coverURL, let url = URL(string: raw) {
+                                AsyncImage(url: url) { phase in
+                                    if let image = phase.image {
+                                        image.resizable().scaledToFill()
+                                    } else {
+                                        Color.clear
+                                    }
+                                }
+                            }
+                        }
+                        .frame(width: totalWidth, height: totalHeight)
+                        .clipped().scaleEffect(1.20).blur(radius: 36)
+                        .overlay(Color.black.opacity(0.44))
+                        .clipped().allowsHitTesting(false).accessibilityHidden(true)
                     }
 
                     // Attach the native rendering layer during preparation too. Readiness
@@ -186,7 +197,15 @@ struct PlayerScreenV2: View {
                     if let videoLooperPlayer {
                         VideoShotPlayerView(player: videoLooperPlayer, videoGravity: .resizeAspectFill)
                             .frame(width: totalWidth, height: totalHeight).clipped()
-                            .overlay(Color.black.opacity(showLyricsMode ? 0.62 : 0.32))
+                            .overlay {
+                                ZStack {
+                                    Rectangle()
+                                        .fill(.regularMaterial)
+                                        .environment(\.colorScheme, .dark)
+                                        .opacity(showLyricsMode ? 1 : 0)
+                                    Color.black.opacity(showLyricsMode ? 0.36 : 0.32)
+                                }
+                            }
                             .opacity(isFullScreenVideoShot ? 1 : 0)
                             .allowsHitTesting(false).accessibilityHidden(true)
                     }
@@ -879,7 +898,7 @@ struct PlayerScreenV2: View {
                         failed: $amllFailed,
                         artworkImage: currentArtworkImage ?? track.flatMap { artworkImage(for: $0) },
                         bassEnergy: bassEnergy,
-                        showsMeshBackground: !isFullScreenVideoShot,
+                        showsMeshBackground: false,
                         bottomPadding: lyricsControlsVisible ? 24 : 72,
                         onTapEmpty: { revealLyricsControls() },
                         onUserScroll: {
