@@ -52,6 +52,18 @@ class LiquidMixIntegrationTests(unittest.TestCase):
         self.assertIn("DeckBassCrossover", renderer)
         self.assertIn("StereoPeakHoldLimiter", renderer)
         self.assertIn("MdxNetStemSeparator.shared.separateVocalAndInstrumentalStems", renderer)
+        self.assertIn("let rollEnd = min(max(dropT, 0.25), 0.78)", renderer)
+        self.assertIn("let rollStart = max(0.14, rollEnd - 0.25)", renderer)
+
+        dsp = (PKG / "Sources" / "LiquidMix" / "LiquidMixDSP.swift").read_text(encoding="utf-8")
+        self.assertIn("anaPos / Double(sr)", dsp)
+
+        planner = (PKG / "Sources" / "LiquidMix" / "LiquidMixBaselinePlanner.swift").read_text(encoding="utf-8")
+        for unusual in (".quickDropCut", ".tapeStopDrop", ".rhythmicBeatGate", ".mashupReverseOverBeat", ".mashupStemBridge"):
+            self.assertIn(unusual, planner)
+
+        dsp_tests = (ROOT / "Tests" / "UnitTests" / "LiquidMixDSPTests.swift").read_text(encoding="utf-8")
+        self.assertNotIn(".eqFilterCrossfade", dsp_tests)
 
     def test_player_wiring_and_legacy_retirement(self):
         proj = (ROOT / "project.yml").read_text(encoding="utf-8")
@@ -76,6 +88,10 @@ class LiquidMixIntegrationTests(unittest.TestCase):
         runtime = (ROOT / "Sonivo" / "LiquidMixRuntime.swift").read_text(encoding="utf-8")
         self.assertIn("LiquidMixEncoderEngine.shared.refine", runtime)
         self.assertIn("LiquidMixTransitionRenderer.render", runtime)
+
+        self.assertIn("LiquidMixRuntime.shared.ensureModelsDownloadedIfNeeded(userInitiated: false)", core)
+        settings = (ROOT / "Sonivo" / "settingsview.swift").read_text(encoding="utf-8")
+        self.assertIn("automixStatusRow(for: snap)", settings)
 
         models = (ROOT / "Sonivo" / "models.swift").read_text(encoding="utf-8")
         self.assertNotIn("case duet", models)

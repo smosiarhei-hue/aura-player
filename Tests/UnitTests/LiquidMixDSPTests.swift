@@ -22,24 +22,38 @@ struct LiquidMixDSPTests {
             vocalPresenceScore: 0.4, estimatedBpm: 120.0, beatConfidence: 0.8, beatPhaseSeconds: 0.0,
             suggestedOutroStartSeconds: 170.0, suggestedEntrySeconds: 0.0
         )
-        let plan = LiquidMixTransitionPlan(
-            shouldMix: true, style: .eqFilterCrossfade, mixTriggerOutSec: 170.0,
-            preHoldSeconds: 1.0, blendDurationSeconds: 6.0, handoverFraction: 0.50,
-            incomingEntrySec: 0.0, outgoingLoopTempoRatio: 1.0, incomingTempoRatio: 1.0,
-            incomingGain: 1.0, isBeatMatched: true, useBeatLoop: false, loopBeatsSeconds: 0.0,
-            matchedBpm: 120.0, outgoingBpm: 120.0, incomingBpm: 120.0, harmonyScore: 0.8,
-            phraseBars: 4, usedLiquidMix: false, neuralMixerCurves: nil, mixerPrediction: nil,
-            vocalCueReason: "test", outAnalysis: analysis, inAnalysis: analysis, source: .baselineHeuristic
-        )
+        let styles: [LiquidMixTransitionStyle] = [
+            .filterEchoSweep,
+            .quickDropCut,
+            .tapeStopDrop,
+            .rhythmicBeatGate,
+            .mashupReverseOverBeat,
+            .mashupVocalOverBeat,
+            .mashupStemBridge,
+            .instrumentalLoopBridge
+        ]
+        for style in styles {
+            let plan = LiquidMixTransitionPlan(
+                shouldMix: true, style: style, mixTriggerOutSec: 170.0,
+                preHoldSeconds: 1.0, blendDurationSeconds: 6.0, handoverFraction: 0.50,
+                incomingEntrySec: 0.0, outgoingLoopTempoRatio: 1.0, incomingTempoRatio: 1.0,
+                incomingGain: 1.0, isBeatMatched: true,
+                useBeatLoop: style == .instrumentalLoopBridge,
+                loopBeatsSeconds: style == .instrumentalLoopBridge ? 2.0 : 0.0,
+                matchedBpm: 120.0, outgoingBpm: 120.0, incomingBpm: 120.0, harmonyScore: 0.8,
+                phraseBars: 4, usedLiquidMix: false, neuralMixerCurves: nil, mixerPrediction: nil,
+                vocalCueReason: "test", outAnalysis: analysis, inAnalysis: analysis, source: .baselineHeuristic
+            )
 
-        let pcm = LiquidMixTransitionRenderer.renderWindow(outgoing: winA, incoming: winB, plan: plan)
-        #expect(!pcm.interleaved.isEmpty)
-        #expect(pcm.interleaved.count % 2 == 0)
-        #expect(pcm.interleaved.allSatisfy(\.isFinite))
-        #expect(pcm.peakLevel > 0)
-        #expect(pcm.peakLevel <= 1.02)
-        #expect(!pcm.usedNeuralMixer)
-        #expect(!pcm.usedKimVocalStems)
+            let pcm = LiquidMixTransitionRenderer.renderWindow(outgoing: winA, incoming: winB, plan: plan)
+            #expect(!pcm.interleaved.isEmpty)
+            #expect(pcm.interleaved.count % 2 == 0)
+            #expect(pcm.interleaved.allSatisfy(\.isFinite))
+            #expect(pcm.peakLevel > 0)
+            #expect(pcm.peakLevel <= 1.02)
+            #expect(!pcm.usedNeuralMixer)
+            #expect(!pcm.usedKimVocalStems)
+        }
     }
 
     @Test("CrossfadeCurve and AutoMixSafeCrossfade maintain unity sum and endpoints")

@@ -346,7 +346,13 @@ public enum LiquidMixAnalyzer {
         let outHasVocalsAtEnd = outHasRepeatedWords || outSingsLate || (!outHasLyricOutro && outgoing.vocalPresenceScore >= 0.54)
         let outEndsAbruptlyHot = outgoing.tailEndRmsRatio >= 0.85
 
-        let lastStyle = recentStyles?.last ?? .auto
+        let outIsInstrumentalTail = !outHasVocalsAtEnd && (outHasLyricOutro || outgoing.vocalPresenceScore < 0.34)
+        let inHasVocals = (inLyrics?.hasSyncedLyrics == true && (inLyrics?.firstSungSeconds ?? -1.0) >= 0.0)
+            || incoming.vocalPresenceScore >= 0.36
+        let strongKeyClash = !harmonicallyCompatible && outgoing.keyConfidence >= 0.28 && incoming.keyConfidence >= 0.28
+
+        let recent = recentStyles ?? []
+        let lastStyle = recent.last ?? .auto
         var style: LiquidMixTransitionStyle
         var blendDur: Double
         var reason: String
@@ -358,6 +364,9 @@ public enum LiquidMixAnalyzer {
                     style = .tapeStopDrop
                     blendDur = isFullLength ? 7.0 : 5.0
                 } else if lastStyle == .tapeStopDrop {
+                    style = incoming.beatConfidence >= 0.24 ? .quickDropCut : .filterEchoSweep
+                    blendDur = style == .quickDropCut ? (isFullLength ? 6.8 : 4.8) : (isFullLength ? 7.5 : 5.5)
+                } else if lastStyle == .quickDropCut {
                     style = .filterEchoSweep
                     blendDur = isFullLength ? 7.5 : 5.5
                 } else {
@@ -366,8 +375,14 @@ public enum LiquidMixAnalyzer {
                 }
                 reason = "baseline_\(style.displayName)_gap_\(Int(round(bpmGapPct)))%"
             } else if outEndsAbruptlyHot && incoming.suggestedEntrySeconds < 1.5 && incoming.beatConfidence >= 0.20 {
-                style = lastStyle == .tapeStopDrop ? .filterEchoSweep : .tapeStopDrop
-                blendDur = isFullLength ? 7.2 : 5.2
+                if lastStyle == .tapeStopDrop {
+                    style = incoming.beatConfidence >= 0.24 ? .quickDropCut : .filterEchoSweep
+                } else if lastStyle == .quickDropCut {
+                    style = .filterEchoSweep
+                } else {
+                    style = .tapeStopDrop
+                }
+                blendDur = style == .quickDropCut ? (isFullLength ? 6.8 : 4.8) : (isFullLength ? 7.2 : 5.2)
                 reason = "baseline_hot_\(style.displayName)"
             } else {
                 style = lastStyle == .atmosphericEchoFade ? .filterEchoSweep : .atmosphericEchoFade
@@ -376,18 +391,36 @@ public enum LiquidMixAnalyzer {
             }
         } else {
             let beatPeriod = matchedBpm > 30 ? (60.0 / matchedBpm) : (60.0 / max(minBpm, outNormBpm))
-            if outHasVocalsAtEnd && harmonicallyCompatible && lastStyle != .mashupVocalOverBeat {
+            if strongKeyClash && !hasSyncedLyricRepeat {
+                style = lastStyle == .filterEchoSweep ? .vocalSafeCut : .filterEchoSweep
+                blendDur = isFullLength ? min(max(16.0 * beatPeriod, 8.0), 17.5) : 7.5
+                reason = "baseline_key_safe_\(style.displayName)"
+            } else if outHasVocalsAtEnd && harmonicallyCompatible && lastStyle != .mashupVocalOverBeat {
                 style = .mashupVocalOverBeat
                 blendDur = min(max(32.0 * beatPeriod, 12.0), 24.0)
                 reason = "baseline_vocal_over_beat"
-            } else if lastStyle == .beatLockBlend {
-                style = .filterEchoSweep
-                blendDur = min(max(16.0 * beatPeriod, 8.0), 18.0)
-                reason = "baseline_filter_sweep"
+            } else if outIsInstrumentalTail && inHasVocals && harmonicallyCompatible && lastStyle != .mashupReverseOverBeat {
+                style = .mashupReverseOverBeat
+                blendDur = min(max(32.0 * beatPeriod, 12.0), 26.0)
+                reason = "baseline_reverse_vocal"
             } else {
-                style = .beatLockBlend
-                blendDur = min(max(32.0 * beatPeriod, 10.0), 22.0)
-                reason = "baseline_beat_lock"
+                let candidates: [LiquidMixTransitionStyle] = harmonicallyCompatible
+                    ? [.mashupStemBridge, .rhythmicBeatGate, .mashupVocalOverBeat, .filterEchoSweep, .beatLockBlend, .tapeStopDrop, .quickDropCut]
+                    : [.filterEchoSweep, .rhythmicBeatGate, .vocalSafeCut, .quickDropCut, .tapeStopDrop]
+                style = candidates.first(where: { !recent.contains($0) })
+                    ?? candidates.first(where: { $0 != lastStyle })
+                    ?? .beatLockBlend
+                switch style {
+                case .tapeStopDrop, .quickDropCut, .vocalSafeCut:
+                    blendDur = min(max(16.0 * beatPeriod, 7.0), 15.0)
+                case .rhythmicBeatGate:
+                    blendDur = min(max(32.0 * beatPeriod, 14.0), 21.0)
+                case .filterEchoSweep:
+                    blendDur = min(max(32.0 * beatPeriod, 12.0), 20.0)
+                default:
+                    blendDur = min(max(32.0 * beatPeriod, 12.0), 24.0)
+                }
+                reason = "baseline_\(style.displayName)"
             }
         }
 

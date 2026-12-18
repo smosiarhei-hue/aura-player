@@ -77,6 +77,15 @@ struct LiquidMixPlannerTests {
         #expect(aligned.shouldMix)
         #expect(aligned.incomingEntrySec >= 0.0)
         #expect(aligned.blendDurationSeconds >= 3.0)
+
+        let rotated = LiquidMixAnalyzer.planTransition(
+            mode: .automix,
+            outgoing: outgoing,
+            incoming: incoming,
+            recentStyles: [plan.style]
+        )
+        #expect(rotated.shouldMix)
+        #expect(rotated.style != plan.style)
     }
 
     @Test("Synced lyric cue extractor finds first sung timestamp and gaps")

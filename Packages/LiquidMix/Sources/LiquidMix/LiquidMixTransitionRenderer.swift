@@ -270,9 +270,10 @@ public enum LiquidMixTransitionRenderer {
             }
 
             if rollArmed && rollBeatFrames > 0 && loopPlayer == nil {
-                let capStart = max(0.06, dropT - 0.14)
-                let rollStart = dropT - 0.03
-                let rollEnd = dropT + 0.015
+                let rollEnd = min(max(dropT, 0.25), 0.78)
+                let rollStart = max(0.14, rollEnd - 0.25)
+                let beatFrac = min(max(effectiveBeatSec / max(0.5, plan.blendDurationSeconds), 0.08), rollStart)
+                let capStart = max(0.0, rollStart - beatFrac * 1.15)
                 if t >= capStart && t < rollStart && rollCaptured < rollBeatFrames {
                     let off = rollCaptured * 2
                     rollInstBuf[off] = outInstL; rollInstBuf[off + 1] = outInstR

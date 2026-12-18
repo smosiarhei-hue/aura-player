@@ -541,7 +541,7 @@ public final class WsolaTimeStretch {
     private var rampFramesRemaining = 0
 
     public var consumedSourceSeconds: Double {
-        anaPos / 44100.0
+        anaPos / Double(sr)
     }
 
     private let sr: Int

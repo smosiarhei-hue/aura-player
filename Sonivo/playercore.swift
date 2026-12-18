@@ -508,6 +508,10 @@ final class PlayerCore {
     var transitionMode: TransitionMode = .off {
         didSet {
             defaults.set(transitionMode.rawValue, forKey: "player.transitionMode")
+            if transitionMode == .automix {
+                LiquidMixRuntime.shared.install()
+                LiquidMixRuntime.shared.ensureModelsDownloadedIfNeeded(userInitiated: false)
+            }
             AutoMixSessionLog.shared.action(
                 "mode",
                 details: "\(oldValue.rawValue) → \(transitionMode.rawValue)"
@@ -1057,6 +1061,10 @@ final class PlayerCore {
         } else {
             transitionMode = .gapless
             defaults.set(TransitionMode.gapless.rawValue, forKey: "player.transitionMode")
+        }
+        if transitionMode == .automix {
+            LiquidMixRuntime.shared.install()
+            LiquidMixRuntime.shared.ensureModelsDownloadedIfNeeded(userInitiated: false)
         }
 
         crossfadeDuration = defaults.double(forKey: "player.crossfadeDuration")

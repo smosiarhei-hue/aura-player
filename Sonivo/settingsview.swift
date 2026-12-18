@@ -8,6 +8,7 @@ struct SettingsView: View {
     @State private var settings = SettingsStore.shared
     @State private var library = LibraryStore.shared
     @State private var player = PlayerCore.shared
+    @State private var liquidMix = LiquidMixRuntime.shared
     @State private var ym = YandexMusicService.shared
     @State private var socialAuth = SocialAuthStore.shared
     @State private var themeManager = ThemeFontManager.shared
@@ -48,7 +49,13 @@ struct SettingsView: View {
         .navigationBarTitleDisplayMode(category == nil ? .large : .inline)
         .sheet(isPresented: $showYandexAuthSheet) { YandexAuthSheet() }
         .sheet(isPresented: $showEqualizerSheet) { PlayerEQSheetView() }
-        .task { if category == .storage { await mediaCache.refresh() } }
+        .task {
+            if category == .storage { await mediaCache.refresh() }
+            if category == .playback || category == nil {
+                liquidMix.install()
+                await liquidMix.refreshSnapshot()
+            }
+        }
         .confirmationDialog("Сбросить индекс?", isPresented: $showResetIndexConfirmation, titleVisibility: .visible) {
             Button("Сбросить", role: .destructive) { library.resetIndex() }
             Button("Отмена", role: .cancel) {}
@@ -258,6 +265,9 @@ struct SettingsView: View {
                         }
                         .buttonStyle(.plain)
                     }
+                    if player.transitionMode == .automix, let snap = liquidMix.storeSnapshot {
+                        automixStatusRow(for: snap)
+                    }
                     if player.transitionMode == .crossfade {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack {
@@ -330,6 +340,45 @@ struct SettingsView: View {
                     )
                 }
 
+    }
+
+    @ViewBuilder
+    private func automixStatusRow(for snap: LiquidMixStoreSnapshot) -> some View {
+        switch snap.state {
+        case .ready:
+            Label("4 модели ONNX готовы (LiquidMixNet v3 + Kim Vocal 2)", systemImage: "checkmark.seal.fill")
+                .font(.caption)
+                .foregroundStyle(.green)
+        case .downloading(let currentModel, let completed, let total, let frac):
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Загрузка \(currentModel)…")
+                        .font(.caption.weight(.medium))
+                    Spacer()
+                    Text("\(completed)/\(total) · \(Int((frac * 100).rounded()))%")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                ProgressView(value: frac).tint(settings.accentColor)
+            }
+        case .failed(let error):
+            VStack(alignment: .leading, spacing: 6) {
+                Label("Ошибка загрузки моделей: \(error)", systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                Button("Повторить загрузку (~316 МБ)") {
+                    liquidMix.ensureModelsDownloadedIfNeeded(userInitiated: true)
+                }
+                .font(.caption.weight(.semibold))
+            }
+        case .notDownloaded:
+            Button {
+                liquidMix.ensureModelsDownloadedIfNeeded(userInitiated: true)
+            } label: {
+                Label("Скачать 4 модели ONNX (~316 МБ)", systemImage: "icloud.and.arrow.down")
+                    .font(.caption.weight(.medium))
+            }
+        }
     }
 
     @ViewBuilder
