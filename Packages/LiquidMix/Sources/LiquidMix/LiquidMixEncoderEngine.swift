@@ -553,7 +553,7 @@ public actor LiquidMixEncoderEngine {
         if let encoderSession, loadedEncoderPath == modelURL.path { return encoderSession }
         encoderSession = nil
         loadedEncoderPath = nil
-        let threads = min(2, max(1, ProcessInfo.processInfo.activeProcessorCount / 4))
+        let threads = min(4, max(2, ProcessInfo.processInfo.activeProcessorCount / 2))
         guard let created = try? LiquidMixOrtSession(
             modelURL: modelURL,
             intraOpThreads: threads,
@@ -569,7 +569,7 @@ public actor LiquidMixEncoderEngine {
         if let mixerSession, loadedMixerPath == modelURL.path { return mixerSession }
         mixerSession = nil
         loadedMixerPath = nil
-        let threads = min(2, max(1, ProcessInfo.processInfo.activeProcessorCount / 4))
+        let threads = min(4, max(2, ProcessInfo.processInfo.activeProcessorCount / 2))
         guard let created = try? LiquidMixOrtSession(
             modelURL: modelURL,
             intraOpThreads: threads,

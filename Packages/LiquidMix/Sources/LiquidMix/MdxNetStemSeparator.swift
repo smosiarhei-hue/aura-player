@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 
 /// Exact Mixed-Radix Cooley-Tukey 7680-point (15 x 512) FFT and centered reflect-padded STFT/iSTFT
@@ -21,9 +22,16 @@ final class MixedRadixFft7680 {
     private static let twiddleIm: [Double] = buildTwiddle(cosPart: false)
     private static let dft15Re: [Double] = buildDft15(cosPart: true)
     private static let dft15Im: [Double] = buildDft15(cosPart: false)
-    private static let bitRev512: [Int] = buildBitRev(radixK)
-    private static let stageCos512: [Double] = buildStageTwiddle(radixK, cosPart: true)
-    private static let stageSin512: [Double] = buildStageTwiddle(radixK, cosPart: false)
+
+    private let fft512Setup: FFTSetupD
+
+    init() {
+        self.fft512Setup = vDSP_create_fftsetupD(9, FFTRadix(kFFTRadix2))!
+    }
+
+    deinit {
+        vDSP_destroy_fftsetupD(fft512Setup)
+    }
 
     private var sliceRe = [Double](repeating: 0, count: radixK)
     private var sliceIm = [Double](repeating: 0, count: radixK)
@@ -157,8 +165,17 @@ final class MixedRadixFft7680 {
             let chImBase = (ch * 2 + 1) * Self.dimF * Self.dimT
             for f in 0..<Self.dimT {
                 let start = f * Self.hop
-                for i in 0..<Self.n {
-                    frameIn[i] = src[start + i] * Self.hannWindow[i]
+                src.withUnsafeBufferPointer { srcPtr in
+                    Self.hannWindow.withUnsafeBufferPointer { winPtr in
+                        frameIn.withUnsafeMutableBufferPointer { framePtr in
+                            vDSP_vmul(
+                                srcPtr.baseAddress! + start, 1,
+                                winPtr.baseAddress!, 1,
+                                framePtr.baseAddress!, 1,
+                                vDSP_Length(Self.n)
+                            )
+                        }
+                    }
                 }
                 forward(frameIn, outRe: &specRe, outIm: &specIm, binsToWrite: Self.dimF)
                 for b in 0..<Self.dimF {
@@ -193,8 +210,18 @@ final class MixedRadixFft7680 {
                 }
                 inverseReal(specRe, specIm, activeBins: Self.dimF, outReal7680: &frameOut)
                 let start = f * Self.hop
-                for i in 0..<Self.n {
-                    accum[start + i] += frameOut[i] * Self.hannWindow[i]
+                frameOut.withUnsafeBufferPointer { outPtr in
+                    Self.hannWindow.withUnsafeBufferPointer { winPtr in
+                        accum.withUnsafeMutableBufferPointer { accPtr in
+                            vDSP_vma(
+                                outPtr.baseAddress!, 1,
+                                winPtr.baseAddress!, 1,
+                                accPtr.baseAddress! + start, 1,
+                                accPtr.baseAddress! + start, 1,
+                                vDSP_Length(Self.n)
+                            )
+                        }
+                    }
                 }
             }
             for i in 0..<Self.chunkSamples {
@@ -224,36 +251,11 @@ final class MixedRadixFft7680 {
     }
 
     private func fft512(_ re: inout [Double], _ im: inout [Double]) {
-        for i in 0..<Self.radixK {
-            let j = Self.bitRev512[i]
-            if i < j {
-                re.swapAt(i, j)
-                im.swapAt(i, j)
+        re.withUnsafeMutableBufferPointer { rePtr in
+            im.withUnsafeMutableBufferPointer { imPtr in
+                var split = DSPDoubleSplitComplex(realp: rePtr.baseAddress!, imagp: imPtr.baseAddress!)
+                vDSP_fft_zipD(fft512Setup, &split, 1, 9, FFTDirection(kFFTDirection_Forward))
             }
-        }
-
-        var twIdx = 0
-        var half = 1
-        while half < Self.radixK {
-            let step = half << 1
-            var k = 0
-            while k < Self.radixK {
-                for j in 0..<half {
-                    let wr = Self.stageCos512[twIdx + j]
-                    let wi = Self.stageSin512[twIdx + j]
-                    let i0 = k + j
-                    let i1 = i0 + half
-                    let tr = re[i1] * wr - im[i1] * wi
-                    let ti = re[i1] * wi + im[i1] * wr
-                    re[i1] = re[i0] - tr
-                    im[i1] = im[i0] - ti
-                    re[i0] += tr
-                    im[i0] += ti
-                }
-                k += step
-            }
-            twIdx += half
-            half = step
         }
     }
 
@@ -290,36 +292,6 @@ final class MixedRadixFft7680 {
             }
         }
         return tbl
-    }
-
-    private static func buildBitRev(_ n: Int) -> [Int] {
-        let bits = Int(round(log2(Double(n))))
-        var perm = [Int](repeating: 0, count: n)
-        for i in 0..<n {
-            var x = i
-            var r = 0
-            for _ in 0..<bits {
-                r = (r << 1) | (x & 1)
-                x >>= 1
-            }
-            perm[i] = r
-        }
-        return perm
-    }
-
-    private static func buildStageTwiddle(_ n: Int, cosPart: Bool) -> [Double] {
-        var list: [Double] = []
-        list.reserveCapacity(n)
-        var half = 1
-        while half < n {
-            let step = half << 1
-            for j in 0..<half {
-                let angle = -2.0 * .pi * Double(j) / Double(step)
-                list.append(cosPart ? cos(angle) : sin(angle))
-            }
-            half = step
-        }
-        return list
     }
 }
 
@@ -478,7 +450,7 @@ public actor MdxNetStemSeparator {
         session = nil
         loadedPath = nil
 
-        let threads = min(2, max(1, ProcessInfo.processInfo.activeProcessorCount / 4))
+        let threads = min(4, max(2, ProcessInfo.processInfo.activeProcessorCount / 2))
         // Try CoreML EP + ORT_ENABLE_ALL first, gracefully falling back to basic CPU EP in C bridge.
         if let created = try? LiquidMixOrtSession(
             modelURL: modelURL,

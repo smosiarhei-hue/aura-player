@@ -156,7 +156,7 @@ public actor LiquidMixBeatTracker {
         beatSession = nil
         loadedPath = nil
 
-        let threads = min(2, max(1, ProcessInfo.processInfo.activeProcessorCount / 4))
+        let threads = min(4, max(2, ProcessInfo.processInfo.activeProcessorCount / 2))
         for opt: LiquidMixOrtOptimization in [.all, .basic] {
             if let s = try? LiquidMixOrtSession(
                 modelURL: modelURL,

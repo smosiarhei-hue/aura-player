@@ -54,6 +54,11 @@ class LiquidMixIntegrationTests(unittest.TestCase):
         self.assertIn("MdxNetStemSeparator.shared.separateVocalAndInstrumentalStems", renderer)
         self.assertIn("let rollEnd = min(max(dropT, 0.25), 0.78)", renderer)
         self.assertIn("let rollStart = max(0.14, rollEnd - 0.25)", renderer)
+        self.assertIn("enableStemSeparation: Bool = true", renderer)
+
+        mdx = (PKG / "Sources" / "LiquidMix" / "MdxNetStemSeparator.swift").read_text(encoding="utf-8")
+        self.assertIn("vDSP_fft_zipD", mdx)
+        self.assertIn("activeProcessorCount / 2", mdx)
 
         dsp = (PKG / "Sources" / "LiquidMix" / "LiquidMixDSP.swift").read_text(encoding="utf-8")
         self.assertIn("anaPos / Double(sr)", dsp)
@@ -91,11 +96,13 @@ class LiquidMixIntegrationTests(unittest.TestCase):
         self.assertIn("predecodedOutgoing", runtime)
         self.assertIn("failedPrepKey", runtime)
         self.assertIn("schedulePrepRetry", runtime)
+        self.assertIn("enableStemSeparation", runtime)
 
         diagnostics = (ROOT / "Sonivo" / "LiquidMixDiagnosticsView.swift").read_text(encoding="utf-8")
         self.assertIn("if !snap.allReady", diagnostics)
 
         self.assertIn("LiquidMixRuntime.shared.ensureModelsDownloadedIfNeeded(userInitiated: false)", core)
+        self.assertIn("LiquidMixAudioDecoder.openPlaybackSource(localURL)", core)
         settings = (ROOT / "Sonivo" / "settingsview.swift").read_text(encoding="utf-8")
         self.assertIn("automixStatusRow(for: snap)", settings)
 

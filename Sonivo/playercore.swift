@@ -3192,12 +3192,7 @@ final class PlayerCore {
                 var armedIncoming = false
                 if let localURL = nextURL {
                     do {
-                        let opened: (file: AVAudioFile, scratch: URL?)
-                        if safeAutomixFallback {
-                            opened = (try AVAudioFile(forReading: localURL), nil)
-                        } else {
-                            opened = try self.openAutomixPlaybackFileWithScratch(localURL)
-                        }
+                        let opened = try await LiquidMixAudioDecoder.openPlaybackSource(localURL)
                         guard opened.file.length > 0 else { throw CocoaError(.fileReadCorruptFile) }
                         guard !Task.isCancelled, self.generation == token,
                               self.transitionRequestID == transitionID,
@@ -3220,8 +3215,11 @@ final class PlayerCore {
                         targetNode.stop()
                         targetNode.volume = 0
                         self.incomingAudioFile = nil
-                        if safeAutomixFallback { throw error }
-                        self.incomingIsStream = true
+                        let hasStreamFallback = nextTrack.isStream
+                            || nextTrack.streamUrlString != nil
+                            || YandexMusicService.ymId(fromFileName: nextTrack.fileName) != nil
+                        if safeAutomixFallback && !hasStreamFallback { throw error }
+                        self.incomingIsStream = hasStreamFallback
                         AutoMixSessionLog.shared.fault("fallback.file \(error.localizedDescription) → stream")
                     }
                 }

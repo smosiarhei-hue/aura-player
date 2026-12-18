@@ -23,7 +23,8 @@ public enum LiquidMixTransitionRenderer {
         outputDirectory: URL? = nil,
         explicitKimVocalURL: URL? = nil,
         predecodedOutgoing: LiquidMixAudioWindow? = nil,
-        predecodedIncoming: LiquidMixAudioWindow? = nil
+        predecodedIncoming: LiquidMixAudioWindow? = nil,
+        enableStemSeparation: Bool = true
     ) async throws -> LiquidMixRenderResult {
         let dir = outputDirectory ?? FileManager.default.temporaryDirectory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -31,8 +32,8 @@ public enum LiquidMixTransitionRenderer {
         let preSrcAdv = LiquidMixAnalyzer.computePreHoldSourceAdvance(plan.preHoldSeconds, outTempoRatio: plan.outgoingLoopTempoRatio)
         let outRate = Double(max(0.82, min(1.18, plan.outgoingLoopTempoRatio)))
         let inRate = Double(max(0.82, min(1.18, plan.incomingTempoRatio)))
-        let outNeededSec = max(4.0, preSrcAdv + plan.blendDurationSeconds * outRate + 3.0)
-        let inNeededSec = max(4.0, plan.blendDurationSeconds * inRate + 3.0)
+        let outNeededSec = max(4.0, preSrcAdv + plan.blendDurationSeconds * outRate + 0.6)
+        let inNeededSec = max(4.0, plan.blendDurationSeconds * inRate + 0.6)
 
         let slicedOut = (predecodedOutgoing?.sampleRate == renderSampleRate && predecodedOutgoing?.channels == 2)
             ? predecodedOutgoing?.sliced(startSeconds: max(0.0, plan.mixTriggerOutSec), maxDurationSeconds: outNeededSec)
@@ -65,20 +66,27 @@ public enum LiquidMixTransitionRenderer {
         let outWin = try await outWinTask
         let inWin = try await inWinTask
 
-        let outStems = await MdxNetStemSeparator.shared.separateVocalAndInstrumentalStems(
-            interleaved: outWin.interleaved,
-            channels: 2,
-            sourceSampleRate: outWin.sampleRate,
-            targetSampleRate: renderSampleRate,
-            explicitModelURL: explicitKimVocalURL
-        )
-        let inStems = await MdxNetStemSeparator.shared.separateVocalAndInstrumentalStems(
-            interleaved: inWin.interleaved,
-            channels: 2,
-            sourceSampleRate: inWin.sampleRate,
-            targetSampleRate: renderSampleRate,
-            explicitModelURL: explicitKimVocalURL
-        )
+        let outStems: LiquidMixNeuralStems?
+        let inStems: LiquidMixNeuralStems?
+        if enableStemSeparation {
+            outStems = await MdxNetStemSeparator.shared.separateVocalAndInstrumentalStems(
+                interleaved: outWin.interleaved,
+                channels: 2,
+                sourceSampleRate: outWin.sampleRate,
+                targetSampleRate: renderSampleRate,
+                explicitModelURL: explicitKimVocalURL
+            )
+            inStems = await MdxNetStemSeparator.shared.separateVocalAndInstrumentalStems(
+                interleaved: inWin.interleaved,
+                channels: 2,
+                sourceSampleRate: inWin.sampleRate,
+                targetSampleRate: renderSampleRate,
+                explicitModelURL: explicitKimVocalURL
+            )
+        } else {
+            outStems = nil
+            inStems = nil
+        }
 
         let pcm = renderWindow(
             outgoing: outWin,

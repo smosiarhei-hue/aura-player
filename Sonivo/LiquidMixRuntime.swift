@@ -216,12 +216,22 @@ final class LiquidMixRuntime {
                     )
                 )
 
+                let currentPos = PlayerCore.shared.playbackProgress
+                let secUntilCutoff = max(0.0, (estOutDur - 8.5) - currentPos)
+                let allowStems = secUntilCutoff >= max(10.0, refinedPlan.blendDurationSeconds * 0.65)
+                if !allowStems {
+                    AutoMixSessionLog.shared.event(
+                        String(format: "lmx.stems.skip budget=%.1fs blend=%.1fs", secUntilCutoff, refinedPlan.blendDurationSeconds)
+                    )
+                }
+
                 let rendered = try await LiquidMixTransitionRenderer.render(
                     outgoingURL: outURL,
                     incomingURL: inURL,
                     plan: refinedPlan,
                     predecodedOutgoing: outWin,
-                    predecodedIncoming: inWin
+                    predecodedIncoming: inWin,
+                    enableStemSeparation: allowStems
                 )
                 guard !Task.isCancelled, self.currentPrepKey == key else {
                     try? FileManager.default.removeItem(at: rendered.renderedFileURL)
