@@ -44,25 +44,28 @@ struct SonivoHomeRedesignedView: View {
     var body: some View {
         NavigationStack {
             ZStack(alignment: .top) {
-                SN.bg.ignoresSafeArea()
+                ZStack(alignment: .top) {
+                    SN.bg.ignoresSafeArea()
 
-                ScrollView(showsIndicators: false) {
-                    VStack(spacing: 24) {
-                        waveHero
-                        quickDestinations
-                        chartSection
-                        newTracksSection
+                    ScrollView(showsIndicators: false) {
+                        VStack(spacing: 24) {
+                            waveHero
+                            quickDestinations
+                            chartSection
+                            newTracksSection
+                        }
+                        .padding(.bottom, 120)
                     }
-                    .padding(.bottom, 120)
+                    .scrollClipDisabled() // The hero background may extend upward into the status area.
+                    .refreshable { await load(force: true) }
                 }
-                .scrollClipDisabled() // The hero background may extend upward into the status area.
-                .refreshable { await load(force: true) }
+                .modifier(DistortionWaveLensHostModifier(isActive: showShakeOverlay))
 
-                // Fullscreen native port of the supplied ShaderAnimation; no liquid sweep.
+                // Fullscreen Liquid Glass distortion wave triggered on phone shake.
                 ShaderShakeOverlayView(
                     isActive: showShakeOverlay,
                     triggerCount: shakeTriggerCount,
-                    palette: shakeWavePalette,
+                    palette: waveColors,
                     title: shakeHUDMessage,
                     subtitle: shakeHUDDetail,
                     onDismiss: {
