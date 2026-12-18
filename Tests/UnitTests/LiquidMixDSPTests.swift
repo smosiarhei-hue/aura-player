@@ -56,6 +56,44 @@ struct LiquidMixDSPTests {
         }
     }
 
+    @Test("quickDropCut delivers sub-bass drop anchor and low-end groove bed into calm incoming tracks")
+    func quickDropCutPreservesPostDropBassAndWashBed() {
+        let sr = LiquidMixTransitionRenderer.renderSampleRate
+        let frames = sr * 10
+        let stereoA = makeStereoSineInterleaved(frames: frames, freq: 65.0, sampleRate: sr)
+        let stereoB = makeStereoSineInterleaved(frames: frames, freq: 380.0, sampleRate: sr)
+        let monoA = stride(from: 0, to: stereoA.count, by: 2).map { stereoA[$0] }
+        let monoB = stride(from: 0, to: stereoB.count, by: 2).map { stereoB[$0] }
+
+        let winA = LiquidMixAudioWindow(sampleRate: sr, channels: 2, interleaved: stereoA, mono: monoA, windowStartSec: 170.0, totalDurationSec: 190.0)
+        let winB = LiquidMixAudioWindow(sampleRate: sr, channels: 2, interleaved: stereoB, mono: monoB, windowStartSec: 0.0, totalDurationSec: 190.0)
+        let analysis = LiquidMixAnalysisResult(
+            durationSeconds: 190.0, rmsLevel: 0.2, tailEndRmsRatio: 0.8, lowEnergyRatio: 0.3,
+            vocalPresenceScore: 0.4, estimatedBpm: 124.0, beatConfidence: 0.8, beatPhaseSeconds: 0.0,
+            suggestedOutroStartSeconds: 170.0, suggestedEntrySeconds: 0.0
+        )
+        let plan = LiquidMixTransitionPlan(
+            shouldMix: true, style: .quickDropCut, mixTriggerOutSec: 170.0,
+            preHoldSeconds: 0.5, blendDurationSeconds: 6.5, handoverFraction: 0.50,
+            incomingEntrySec: 0.0, outgoingLoopTempoRatio: 1.0, incomingTempoRatio: 1.0,
+            incomingGain: 1.0, isBeatMatched: false, useBeatLoop: false, loopBeatsSeconds: 0.0,
+            matchedBpm: 124.0, outgoingBpm: 124.0, incomingBpm: 124.0, harmonyScore: 0.6,
+            phraseBars: 4, usedLiquidMix: false, neuralMixerCurves: nil, mixerPrediction: nil,
+            vocalCueReason: "test", outAnalysis: analysis, inAnalysis: analysis, source: .baselineHeuristic
+        )
+        let pcm = LiquidMixTransitionRenderer.renderWindow(outgoing: winA, incoming: winB, plan: plan)
+        let startPostDrop = Int(Double(pcm.sampleRate) * 3.8)
+        let endPostDrop = min(pcm.interleaved.count / 2, Int(Double(pcm.sampleRate) * 5.0))
+        var postSumSq = 0.0
+        for f in startPostDrop..<endPostDrop {
+            let s = Double(pcm.interleaved[f * 2])
+            postSumSq += s * s
+        }
+        let postRms = sqrt(postSumSq / Double(max(1, endPostDrop - startPostDrop)))
+        #expect(postRms > 0.04)
+        #expect(pcm.interleaved.allSatisfy(\.isFinite))
+    }
+
     @Test("CrossfadeCurve and AutoMixSafeCrossfade maintain unity sum and endpoints")
     func crossfadeCurvesBounds() {
         let eq0 = CrossfadeCurve.gains(progress: 0)

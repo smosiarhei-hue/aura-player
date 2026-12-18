@@ -415,6 +415,18 @@ public actor LiquidMixEncoderEngine {
                 maxTime: min(firstVocSecB + 0.25, maxEntry),
                 downbeatOnly: true
             ) ?? min(max(desiredRevEntry, 0.0), maxEntry)
+        } else if (style == .quickDropCut || style == .tapeStopDrop) && dropSecB > 1.5 {
+            // Double-drop lock: align Track B's drop downbeat directly with Track A's BeatRoll/TapeStop release.
+            let dropFrac = style == .quickDropCut ? 0.48 : 0.45
+            let desiredDoubleDropEntry = max(0.0, dropSecB - blend * dropFrac)
+            entry = Self.findClosestStepTime(
+                li.inStepTimes,
+                seq: li.seqIn,
+                target: desiredDoubleDropEntry,
+                minTime: 0.0,
+                maxTime: min(maxEntry, max(0.5, dropSecB - 0.4)),
+                downbeatOnly: true
+            ) ?? min(max(desiredDoubleDropEntry, 0.0), maxEntry)
         } else if baseline.isBeatMatched && !keyClash && hasTeaseB && dropSecB > 1.5 && (firstVocSecB < 0.0 || firstVocSecB >= dropSecB - 0.5) {
             let desiredDropEntry = max(0.0, dropSecB - blend * 0.30)
             entry = Self.findClosestStepTime(
@@ -1118,7 +1130,7 @@ public actor LiquidMixEncoderEngine {
         _ li: LiquidMixTrackProfile,
         inLyrics: LiquidMixLyricCues?
     ) -> (hasTease: Bool, dropStep: Int, dropSeconds: Double) {
-        let limit = min(min(44, li.validBeats), steps)
+        let limit = min(li.validBeats, steps)
         guard limit >= 10 else { return (false, -1, -1.0) }
         for k in 4..<limit {
             guard isDownbeat(li.seqIn, step: k), !li.inStepTimes[k].isNaN else { continue }

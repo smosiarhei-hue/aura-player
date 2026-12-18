@@ -811,12 +811,49 @@ struct PlayerScreenV2: View {
                 .init(color: ink(1), location: 0.955),
                 .init(color: ink(0.42), location: 1)
             ], startPoint: .leading, endPoint: .trailing)
+            let shape = RoundedRectangle(cornerRadius: side * CoverFoldSwipeMath.cornerRadiusFactor, style: .continuous)
+            let pearlescentSheen = LinearGradient(
+                stops: [
+                    .init(color: Color.white.opacity(0.16), location: 0.0),
+                    .init(color: Color(red: 0.51, green: 0.78, blue: 1.0).opacity(0.06), location: 0.28),
+                    .init(color: Color.clear, location: 0.56),
+                    .init(color: Color(red: 1.0, green: 0.77, blue: 0.92).opacity(0.05), location: 1.0)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            let prismaticRim = LinearGradient(
+                stops: [
+                    .init(color: Color.white.opacity(0.34), location: 0.0),
+                    .init(color: Color(red: 0.47, green: 0.82, blue: 1.0).opacity(0.24), location: 0.38),
+                    .init(color: Color.white.opacity(0.08), location: 0.68),
+                    .init(color: Color(red: 1.0, green: 0.65, blue: 0.86).opacity(0.22), location: 1.0)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
             return content
+                .overlay {
+                    if slot == 0 || magnitude > 0.001 {
+                        pearlescentSheen
+                            .clipShape(shape)
+                            .blendMode(.screen)
+                            .opacity(0.38)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .overlay {
+                    if slot == 0 || magnitude > 0.001 {
+                        shape
+                            .stroke(prismaticRim, lineWidth: 1)
+                            .allowsHitTesting(false)
+                    }
+                }
                 .overlay {
                     if magnitude > 0.001 {
                         shimmer
                             .mask(edgeGlow)
-                            .clipShape(RoundedRectangle(cornerRadius: side * CoverFoldSwipeMath.cornerRadiusFactor, style: .continuous))
+                            .clipShape(shape)
                             .blendMode(.screen)
                             .opacity(Double(min(1, magnitude * 1.5)) * 0.85)
                             .allowsHitTesting(false)

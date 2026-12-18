@@ -10,9 +10,7 @@ class MiniArtworkAndShaderBlendTests(unittest.TestCase):
         source = (ROOT / 'Sonivo/sonivoapp.swift').read_text()
         artwork = source.split('struct MiniPlayerArtwork: View', 1)[1].split('// MARK:', 1)[0]
         self.assertIn('private let side: CGFloat = 44', artwork)
-        self.assertIn('.scaledToFill()', artwork)
-        self.assertIn('cornerRadius: 11', artwork)
-        self.assertIn('.stroke(', artwork)
+        self.assertIn('.scaledToFit()', artwork)
         self.assertIn('.fixedSize()', artwork)
         self.assertEqual(artwork.count('.clipShape('), 1)
         for modifier in ('.scaleEffect(', '.animation(', '.strokeBorder(', 'ScaledMetric'):

@@ -177,7 +177,7 @@ public enum LiquidMixTransitionRenderer {
             }
             return nil
         }()
-        let washReverb = neuralCurves != nil ? StereoDjWashReverb(sampleRate: sr) : nil
+        let washReverb = (neuralCurves != nil || plan.style == .quickDropCut) ? StereoDjWashReverb(sampleRate: sr) : nil
         let needsRiser = plan.style == .quickDropCut || plan.style == .tapeStopDrop || plan.style == .rhythmicBeatGate
         let riser = needsRiser ? DjTransitionRiser(sampleRate: sr) : nil
         let dropT: Double = {
@@ -354,6 +354,20 @@ public enum LiquidMixTransitionRenderer {
             var p = MixerFrameParams()
             if let neuralCurves {
                 p = computeNeuralParameters(curves: neuralCurves, t: t)
+                if plan.style == .quickDropCut {
+                    if t >= dropT {
+                        let dropU = min(max((t - dropT) / max(0.15, 1.0 - dropT), 0.0), 1.0)
+                        p.hpfInHz = 20
+                        p.lowIn = max(p.lowIn, min(1.18, Float(0.95 + 0.23 * max(0.0, 1.0 - dropU * 2.2))))
+                        p.highIn = max(p.highIn, 0.85)
+                        p.lowOut = max(p.lowOut, Float(0.42 * pow(1.0 - dropU, 1.5)))
+                        p.hpfOutHz = min(p.hpfOutHz, 120 + Float(180.0 * dropU))
+                        p.reverbWash = max(p.reverbWash, Float(0.42 * cos(dropU * .pi * 0.48)))
+                    } else {
+                        let preU = t / max(0.08, dropT)
+                        p.reverbWash = max(p.reverbWash, Float(0.32 * preU))
+                    }
+                }
                 if p.gateDepth > 0.01 {
                     let lfo = Float(0.5 + 0.5 * cos(gatePhase))
                     let shaped = plan.style == .rhythmicBeatGate ? powf(lfo, 2.2) : lfo
@@ -484,7 +498,11 @@ public enum LiquidMixTransitionRenderer {
                 inVocL *= vgIn; inVocR *= vgIn
             }
 
-            let riserSample: (l: Float, r: Float) = riser?.processFrame(t: t, dropT: dropT) ?? (l: 0, r: 0)
+            let riserSample: (l: Float, r: Float) = riser?.processFrame(
+                t: t,
+                dropT: dropT,
+                enableSubDrop: plan.style == .quickDropCut
+            ) ?? (l: 0, r: 0)
             let mixL = outInstL + outVocL + inInstL + inVocL + riserSample.l
             let mixR = outInstR + outVocR + inInstR + inVocR + riserSample.r
             let out = limiter.process(rawL: mixL, rawR: mixR)
@@ -722,28 +740,30 @@ public enum LiquidMixTransitionRenderer {
             }
 
         case .quickDropCut:
-            if t < 0.46 {
-                let st = t / 0.46
-                p.lowOut = 0.94 - Float(0.34 * st); p.highOut = 1.0 - Float(0.18 * st)
-                p.hpfOutHz = 40 + Float(1100.0 * st * st)
-                p.lowIn = 0; p.highIn = Float(0.75 * st); p.hpfInHz = 1400 - Float(1100.0 * st)
-                p.vocOutGain = st < 0.82 ? 1.0 : Float(cos(((st - 0.82) / 0.18) * .pi * 0.5))
+            if t < 0.48 {
+                let st = t / 0.48
+                p.lowOut = 0.96 - Float(0.34 * st); p.highOut = 1.0 - Float(0.14 * st)
+                p.hpfOutHz = 35 + Float(680.0 * st * st)
+                p.lowIn = st < 0.72 ? 0 : Float(0.48 * ((st - 0.72) / 0.28))
+                p.highIn = Float(0.80 * st); p.hpfInHz = 950 - Float(890.0 * st)
+                p.vocOutGain = st < 0.84 ? 1.0 : Float(cos(((st - 0.84) / 0.16) * .pi * 0.5))
                 p.vocInGain = 0
                 p.vocEchoSendOut = st < 0.92 ? 0.68 * Float(st) : 0; p.vocEchoWetOut = 0.42 * Float(st)
-                p.echoSendOut = 0.48 * Float(st); p.echoWetOut = 0.28 * Float(st)
+                p.echoSendOut = 0.52 * Float(st); p.echoWetOut = 0.32 * Float(st)
+                p.reverbWash = 0.36 * Float(st)
             } else {
-                let et = (t - 0.46) / 0.54
-                let cutFast = min(1.0, et * 5.0)
-                p.lowOut = Float(0.60 * (1.0 - cutFast))
-                p.highOut = Float(0.82 * cos(et * .pi * 0.5))
-                p.hpfOutHz = 1140 + Float(1650.0 * et)
-                p.lowIn = Float(sin(min(1.0, et * 3.5) * .pi * 0.5))
-                p.highIn = Float(0.75 + 0.25 * sin(et * .pi * 0.5))
-                p.hpfInHz = 300 * Float(1.0 - et) + 20
+                let et = (t - 0.48) / 0.52
+                p.lowOut = Float(0.66 * pow(1.0 - et, 1.35))
+                p.highOut = Float(0.86 * cos(et * .pi * 0.5))
+                p.hpfOutHz = 80 + Float(190.0 * et)
+                p.lowIn = min(1.20, Float(0.95 + 0.25 * max(0.0, 1.0 - et * 2.2)))
+                p.highIn = Float(0.88 + 0.12 * sin(et * .pi * 0.5))
+                p.hpfInHz = 20
                 p.vocOutGain = 0
-                p.vocInGain = et < 0.08 ? 0 : Float(sin(min(max((et - 0.08) / 0.42, 0.0), 1.0) * .pi * 0.5))
-                p.vocEchoWetOut = 0.48 * Float(1.0 - et)
-                p.echoSendOut = 0.48 * Float(1.0 - et); p.echoWetOut = 0.34 * Float(1.0 - et)
+                p.vocInGain = et < 0.04 ? 0 : Float(sin(min(max((et - 0.04) / 0.38, 0.0), 1.0) * .pi * 0.5))
+                p.vocEchoWetOut = 0.54 * Float(1.0 - et)
+                p.echoSendOut = 0.56 * Float(1.0 - et); p.echoWetOut = 0.58 * Float(1.0 - et * 0.90)
+                p.reverbWash = 0.52 * Float(cos(et * .pi * 0.48))
             }
 
         case .tapeStopDrop:

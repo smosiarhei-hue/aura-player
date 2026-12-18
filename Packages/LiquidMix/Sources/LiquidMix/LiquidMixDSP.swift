@@ -414,6 +414,7 @@ public final class DjTransitionRiser {
     private var rng: UInt32 = 0x5EED1073
     private var updateCounter = 0
     private var lastU = -1.0
+    private var subPhase = 0.0
 
     public init(sampleRate: Int) {
         self.sampleRate = Double(max(8000, sampleRate))
@@ -423,31 +424,48 @@ public final class DjTransitionRiser {
         lpf.setLowPass(sampleRate: self.sampleRate, freqHz: 1200.0, q: 1.65)
     }
 
-    public func processFrame(t: Double, dropT: Double) -> (l: Float, r: Float) {
-        guard t >= dropT - 0.18 && t <= dropT + 0.05 else { return (0, 0) }
-        let u: Double
-        let env: Float
-        if t <= dropT {
-            u = min(max((t - (dropT - 0.18)) / 0.18, 0.0), 1.0)
-            env = Float(u * u * 0.052)
-        } else {
-            u = 1.0
-            let rel = min(max((dropT + 0.05 - t) / 0.05, 0.0), 1.0)
-            env = Float(rel * 0.052)
+    public func processFrame(t: Double, dropT: Double, enableSubDrop: Bool = false) -> (l: Float, r: Float) {
+        var noiseL: Float = 0
+        var noiseR: Float = 0
+        if t >= dropT - 0.18 && t <= dropT + 0.05 {
+            let u: Double
+            let env: Float
+            if t <= dropT {
+                u = min(max((t - (dropT - 0.18)) / 0.18, 0.0), 1.0)
+                env = Float(u * u * 0.052)
+            } else {
+                u = 1.0
+                let rel = min(max((dropT + 0.05 - t) / 0.05, 0.0), 1.0)
+                env = Float(rel * 0.052)
+            }
+
+            if (updateCounter & 63) == 0 || lastU < 0.0 {
+                lastU = u
+                hpf.setHighPass(sampleRate: sampleRate, freqHz: 300.0 + 2200.0 * u * u, q: 1.65)
+                lpf.setLowPass(sampleRate: sampleRate, freqHz: 900.0 + 5200.0 * u, q: 1.65)
+            }
+            updateCounter += 1
+
+            let sL = hpf.process(channel: 0, input: lpf.process(channel: 0, input: nextWhite()))
+            let sR = hpf.process(channel: 1, input: lpf.process(channel: 1, input: nextWhite()))
+            noiseL = sL.isFinite ? Float(min(max(sL, -1.5), 1.5)) * env : 0
+            noiseR = sR.isFinite ? Float(min(max(sR, -1.5), 1.5)) * env : 0
         }
 
-        if (updateCounter & 63) == 0 || lastU < 0.0 {
-            lastU = u
-            hpf.setHighPass(sampleRate: sampleRate, freqHz: 300.0 + 2200.0 * u * u, q: 1.65)
-            lpf.setLowPass(sampleRate: sampleRate, freqHz: 900.0 + 5200.0 * u, q: 1.65)
+        var sub: Float = 0
+        if enableSubDrop && t >= dropT && t <= dropT + 0.075 {
+            let uSub = (t - dropT) / 0.075
+            let freq = 35.0 + 25.0 * exp(-uSub * 4.0)
+            subPhase += 2.0 * .pi * freq / sampleRate
+            if subPhase > .pi * 2.0 { subPhase -= .pi * 2.0 }
+            let attack = min(1.0, uSub * 16.0)
+            let decay = exp(-uSub * 3.1)
+            sub = Float(sin(subPhase) * attack * decay * 0.22)
+        } else if t < dropT {
+            subPhase = 0.0
         }
-        updateCounter += 1
 
-        let sL = hpf.process(channel: 0, input: lpf.process(channel: 0, input: nextWhite()))
-        let sR = hpf.process(channel: 1, input: lpf.process(channel: 1, input: nextWhite()))
-        let outL = sL.isFinite ? Float(min(max(sL, -1.5), 1.5)) * env : 0
-        let outR = sR.isFinite ? Float(min(max(sR, -1.5), 1.5)) * env : 0
-        return (outL, outR)
+        return (noiseL + sub, noiseR + sub)
     }
 
     private func nextWhite() -> Double {
