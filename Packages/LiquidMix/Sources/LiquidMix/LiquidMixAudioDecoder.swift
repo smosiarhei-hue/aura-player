@@ -43,6 +43,33 @@ public struct LiquidMixAudioWindow: Sendable {
         self.windowStartSec = windowStartSec
         self.totalDurationSec = totalDurationSec
     }
+
+    public func sliced(startSeconds: Double, maxDurationSeconds: Double) -> LiquidMixAudioWindow? {
+        guard sampleRate > 0, channels > 0, frameCount > 0, maxDurationSeconds > 0 else { return nil }
+        let windowEndSec = windowStartSec + Double(frameCount) / Double(sampleRate)
+        let reqStart = max(0.0, startSeconds)
+        let reqEnd = min(totalDurationSec, reqStart + maxDurationSeconds)
+        guard reqStart >= windowStartSec - 0.02,
+              reqEnd <= windowEndSec + 0.05 || windowEndSec >= totalDurationSec - 0.25 else {
+            return nil
+        }
+
+        let startFrame = min(max(0, Int(round((reqStart - windowStartSec) * Double(sampleRate)))), frameCount - 1)
+        let reqFrames = max(1, Int(ceil(maxDurationSeconds * Double(sampleRate))))
+        let endFrame = min(frameCount, startFrame + reqFrames)
+        guard endFrame > startFrame else { return nil }
+
+        let slicedInterleaved = Array(interleaved[(startFrame * channels)..<(endFrame * channels)])
+        let slicedMono = mono.count >= endFrame ? Array(mono[startFrame..<endFrame]) : []
+        return LiquidMixAudioWindow(
+            sampleRate: sampleRate,
+            channels: channels,
+            interleaved: slicedInterleaved,
+            mono: slicedMono,
+            windowStartSec: windowStartSec + Double(startFrame) / Double(sampleRate),
+            totalDurationSec: totalDurationSec
+        )
+    }
 }
 
 public enum LiquidMixAudioDecoder {

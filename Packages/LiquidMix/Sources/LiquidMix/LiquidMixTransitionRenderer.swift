@@ -21,7 +21,9 @@ public enum LiquidMixTransitionRenderer {
         incomingURL: URL,
         plan: LiquidMixTransitionPlan,
         outputDirectory: URL? = nil,
-        explicitKimVocalURL: URL? = nil
+        explicitKimVocalURL: URL? = nil,
+        predecodedOutgoing: LiquidMixAudioWindow? = nil,
+        predecodedIncoming: LiquidMixAudioWindow? = nil
     ) async throws -> LiquidMixRenderResult {
         let dir = outputDirectory ?? FileManager.default.temporaryDirectory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -32,20 +34,33 @@ public enum LiquidMixTransitionRenderer {
         let outNeededSec = max(4.0, preSrcAdv + plan.blendDurationSeconds * outRate + 3.0)
         let inNeededSec = max(4.0, plan.blendDurationSeconds * inRate + 3.0)
 
-        async let outWinTask = LiquidMixAudioDecoder.decodeWindow(
-            from: outgoingURL,
-            startSeconds: max(0.0, plan.mixTriggerOutSec),
-            maxDurationSeconds: outNeededSec,
-            targetSampleRate: renderSampleRate,
-            targetChannels: 2
-        )
-        async let inWinTask = LiquidMixAudioDecoder.decodeWindow(
-            from: incomingURL,
-            startSeconds: max(0.0, plan.incomingEntrySec),
-            maxDurationSeconds: inNeededSec,
-            targetSampleRate: renderSampleRate,
-            targetChannels: 2
-        )
+        let slicedOut = (predecodedOutgoing?.sampleRate == renderSampleRate && predecodedOutgoing?.channels == 2)
+            ? predecodedOutgoing?.sliced(startSeconds: max(0.0, plan.mixTriggerOutSec), maxDurationSeconds: outNeededSec)
+            : nil
+        let slicedIn = (predecodedIncoming?.sampleRate == renderSampleRate && predecodedIncoming?.channels == 2)
+            ? predecodedIncoming?.sliced(startSeconds: max(0.0, plan.incomingEntrySec), maxDurationSeconds: inNeededSec)
+            : nil
+
+        async let outWinTask: LiquidMixAudioWindow = {
+            if let slicedOut { return slicedOut }
+            return try await LiquidMixAudioDecoder.decodeWindow(
+                from: outgoingURL,
+                startSeconds: max(0.0, plan.mixTriggerOutSec),
+                maxDurationSeconds: outNeededSec,
+                targetSampleRate: renderSampleRate,
+                targetChannels: 2
+            )
+        }()
+        async let inWinTask: LiquidMixAudioWindow = {
+            if let slicedIn { return slicedIn }
+            return try await LiquidMixAudioDecoder.decodeWindow(
+                from: incomingURL,
+                startSeconds: max(0.0, plan.incomingEntrySec),
+                maxDurationSeconds: inNeededSec,
+                targetSampleRate: renderSampleRate,
+                targetChannels: 2
+            )
+        }()
 
         let outWin = try await outWinTask
         let inWin = try await inWinTask

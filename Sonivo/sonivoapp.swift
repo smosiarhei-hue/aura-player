@@ -164,6 +164,8 @@ struct RootView: View {
 
 struct NativeMiniPlayer: View {
     @State private var player = ActivePlayerPresentation()
+    @State private var library = LibraryStore.shared
+    @State private var themeManager = ThemeFontManager.shared
     @Binding var showPlayer: Bool
     let zoomNamespace: Namespace.ID
     @ScaledMetric(relativeTo: .body) private var controlSide: CGFloat = 44
@@ -183,36 +185,104 @@ struct NativeMiniPlayer: View {
         return track?.artist ?? ""
     }
     var body: some View {
-        VStack(spacing: 2) {
+        VStack(spacing: 3) {
             HStack(spacing: 8) {
                 Button(action: open) {
                     HStack(spacing: 10) {
                         MiniPlayerArtwork(track: track)
                             .matchedTransitionSource(id: RootView.playerZoomID, in: zoomNamespace)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(track?.title ?? "").font(SN.rounded(.headline, .semibold)).foregroundStyle(SN.ink)
-                                .lineLimit(1).minimumScaleFactor(0.85)
-                            Text(statusText).font(SN.rounded(.subheadline))
+                            HStack(spacing: 5) {
+                                Text(track?.title ?? "")
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundStyle(SN.ink)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.85)
+                                if player.isTransitionActive {
+                                    HStack(spacing: 3) {
+                                        Circle()
+                                            .fill(themeManager.accentColor)
+                                            .frame(width: 5, height: 5)
+                                        Text("Mix")
+                                            .font(.system(size: 9.5, weight: .semibold))
+                                            .foregroundStyle(themeManager.accentColor)
+                                    }
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1.5)
+                                    .background(Color.white.opacity(0.10), in: Capsule())
+                                    .overlay(
+                                        Capsule().stroke(Color.white.opacity(0.15), lineWidth: 0.75)
+                                    )
+                                }
+                            }
+                            Text(statusText)
+                                .font(.system(size: 11.5))
                                 .foregroundStyle((showsWaitingStatus && isWaitingForAudio) ? SN.amber : SN.inkMuted)
-                                .lineLimit(1).minimumScaleFactor(0.85)
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                    }.contentShape(Rectangle())
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(CardPressStyle(scale: 0.98, haptic: true))
                 .accessibilityLabel(track.map { "Открыть плеер: \($0.title)" } ?? "Открыть плеер")
-                Button(action: togglePlayback) {
-                    Group {
-                        Image(systemName: isPlaying ? "pause.fill" : "play.fill").font(SN.glyph(.bold)).foregroundStyle(SN.ink)
-                            .contentTransition(.symbolEffect(.replace))
-                    }.frame(width: tapSide, height: tapSide).contentShape(Circle())
-                }.buttonStyle(TactileButtonStyle(scale: 0.92))
+
+                HStack(spacing: 2) {
+                    if let track {
+                        let isFav = library.isTrackFavorite(track)
+                        Button { toggleFavorite(track) } label: {
+                            Image(systemName: isFav ? "heart.fill" : "heart")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(isFav ? Color(red: 1.0, green: 0.216, blue: 0.373) : SN.inkMuted)
+                                .frame(width: 34, height: tapSide)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(TactileButtonStyle(scale: 0.90))
+                        .accessibilityLabel(isFav ? "Убрать из избранного" : "Добавить в избранное")
+                    }
+
+                    Button(action: togglePlayback) {
+                        ZStack {
+                            Circle()
+                                .fill(
+                                    LinearGradient(
+                                        colors: [
+                                            Color(red: 0.973, green: 0.980, blue: 0.988),
+                                            Color(red: 0.894, green: 0.918, blue: 0.957)
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                )
+                                .frame(width: 34, height: 34)
+                                .shadow(color: Color.white.opacity(0.16), radius: 6, y: 2)
+                            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(Color(red: 0.047, green: 0.055, blue: 0.078))
+                                .offset(x: isPlaying ? 0 : 1)
+                                .contentTransition(.symbolEffect(.replace))
+                        }
+                        .frame(width: tapSide, height: tapSide)
+                        .contentShape(Circle())
+                    }
+                    .buttonStyle(TactileButtonStyle(scale: 0.92))
                     .accessibilityLabel(isPlaying ? "Пауза" : "Воспроизвести")
-                Button(action: nextTrack) {
-                    Image(systemName: "forward.fill").font(SN.glyph(.bold)).foregroundStyle(SN.ink)
-                        .frame(width: tapSide, height: tapSide).contentShape(Circle())
-                }.buttonStyle(TactileButtonStyle(scale: 0.92)).accessibilityLabel("Следующий трек")
+
+                    Button(action: nextTrack) {
+                        Image(systemName: "forward.fill")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(SN.ink.opacity(0.92))
+                            .frame(width: 38, height: tapSide)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(TactileButtonStyle(scale: 0.92))
+                    .accessibilityLabel("Следующий трек")
+                }
             }
-            ProgressView(value: playbackFraction).progressViewStyle(.linear).tint(SN.ink)
+            ProgressView(value: playbackFraction)
+                .progressViewStyle(.linear)
+                .tint(themeManager.accentColor)
                 .scaleEffect(x: 1, y: 0.55)
         }
         .task(id: isWaitingForAudio) {
@@ -228,11 +298,12 @@ struct NativeMiniPlayer: View {
         .task { await player.observeTimeline() }
     }
     private func open() { Haptics.tap(.light); showPlayer = true }
+    private func toggleFavorite(_ track: Track) { Haptics.tap(.light); library.toggleFavorite(track) }
     private func togglePlayback() { Haptics.tap(.medium); PlaybackAudioSessionCoordinator.shared.activateForPlayback(); player.togglePlay() }
     private func nextTrack() { Haptics.tap(.light); PlaybackAudioSessionCoordinator.shared.activateForPlayback(); player.next() }
 }
 
-/// A stable, full-cover thumbnail. It never pulses, shrinks, or crops the source image.
+/// Windows Sonivo pearlescent 44pt rounded artwork with prismatic edge rim.
 struct MiniPlayerArtwork: View {
     let track: Track?
     private let side: CGFloat = 44
@@ -256,14 +327,45 @@ struct MiniPlayerArtwork: View {
         }
         .frame(width: side, height: side)
         .background(Color.white.opacity(0.06))
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay {
+            LinearGradient(
+                stops: [
+                    .init(color: Color.white.opacity(0.16), location: 0.0),
+                    .init(color: Color(red: 0.51, green: 0.78, blue: 1.0).opacity(0.06), location: 0.28),
+                    .init(color: Color.clear, location: 0.56),
+                    .init(color: Color(red: 1.0, green: 0.77, blue: 0.92).opacity(0.05), location: 1.0)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .opacity(0.42)
+            .allowsHitTesting(false)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .stroke(
+                    LinearGradient(
+                        stops: [
+                            .init(color: Color.white.opacity(0.34), location: 0.0),
+                            .init(color: Color(red: 0.47, green: 0.82, blue: 1.0).opacity(0.22), location: 0.38),
+                            .init(color: Color.white.opacity(0.08), location: 0.68),
+                            .init(color: Color(red: 1.0, green: 0.65, blue: 0.86).opacity(0.22), location: 1.0)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1
+                )
+                .allowsHitTesting(false)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         .fixedSize()
         .accessibilityHidden(true)
     }
 
     private func fittedArtwork(_ image: Image) -> some View {
         image.resizable()
-            .scaledToFit()
+            .scaledToFill()
             .frame(width: side, height: side)
     }
 

@@ -916,8 +916,8 @@ final class PlayerCore {
                         self.recordWavePlaybackTick()
                         self.checkpointPlaybackProgress()
                         self.syncNowPlayingElapsedIfNeeded()
-                        self.scheduleTransitionIfNeeded()
                         self.refillQueueIfNeeded()
+                        self.scheduleTransitionIfNeeded()
                     }
                 }
             }
@@ -4454,8 +4454,8 @@ final class PlayerCore {
         recordWavePlaybackTick()
         checkpointPlaybackProgress()
         syncNowPlayingElapsedIfNeeded()
-        scheduleTransitionIfNeeded()
         refillQueueIfNeeded()
+        scheduleTransitionIfNeeded()
     }
 
     func formatted(_ t: Double) -> String {

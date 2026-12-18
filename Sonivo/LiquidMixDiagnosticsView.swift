@@ -40,10 +40,12 @@ struct LiquidMixDiagnosticsView: View {
                         }
                     }
 
-                    Button {
-                        runtime.ensureModelsDownloadedIfNeeded(userInitiated: true)
-                    } label: {
-                        Label("Скачать недостающие модели (~316 МБ)", systemImage: "icloud.and.arrow.down")
+                    if !snap.allReady {
+                        Button {
+                            runtime.ensureModelsDownloadedIfNeeded(userInitiated: true)
+                        } label: {
+                            Label("Скачать недостающие модели (~316 МБ)", systemImage: "icloud.and.arrow.down")
+                        }
                     }
 
                     if snap.models.contains(where: { $0.isPresent && !$0.isFromFilesDropIn }) {

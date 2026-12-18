@@ -19,6 +19,9 @@ final class LiquidMixRuntime {
 
     private var installed = false
     private var currentPrepKey: String?
+    private var failedPrepKey: String?
+    private var failedPrepCount = 0
+    private var nextPrepRetryAt: Date?
     private var prepTask: Task<Void, Never>?
     private var downloadTask: Task<Void, Never>?
     @ObservationIgnored private var memoryObserver: NSObjectProtocol?
@@ -99,15 +102,19 @@ final class LiquidMixRuntime {
         }
 
         let remaining = max(0, outgoingDuration - position)
-        let leadWindow = outgoingDuration > 65.0 ? 52.0 : max(14.0, outgoingDuration * 0.72)
+        let leadWindow = outgoingDuration > 95.0 ? 78.0 : max(24.0, outgoingDuration * 0.78)
         guard remaining <= leadWindow else { return }
 
         let key = "\(outgoing.id.uuidString)->\(incoming.id.uuidString)"
         if currentPrepKey == key {
             return
         }
+        if failedPrepKey == key {
+            if failedPrepCount >= 3 { return }
+            if let retryAt = nextPrepRetryAt, Date() < retryAt { return }
+        }
 
-        cancelPreparation(deletingTempFiles: true)
+        cancelPreparation(deletingTempFiles: true, resetRetry: false)
         currentPrepKey = key
         preparedPair = (outgoing.id, incoming.id)
 
@@ -125,6 +132,8 @@ final class LiquidMixRuntime {
 
                 guard let outURL = await outURLTask, let inURL = await inURLTask else {
                     SonivoDiagnostics.log("[LiquidMix] Local audio unavailable for \(outgoing.title) → \(incoming.title)", tag: "AUTOMIX")
+                    AutoMixSessionLog.shared.event("lmx.prep.no-audio pair=\(outgoing.title)->\(incoming.title)")
+                    self.schedulePrepRetry(for: key)
                     return
                 }
                 guard !Task.isCancelled, self.currentPrepKey == key else { return }
@@ -210,13 +219,18 @@ final class LiquidMixRuntime {
                 let rendered = try await LiquidMixTransitionRenderer.render(
                     outgoingURL: outURL,
                     incomingURL: inURL,
-                    plan: refinedPlan
+                    plan: refinedPlan,
+                    predecodedOutgoing: outWin,
+                    predecodedIncoming: inWin
                 )
                 guard !Task.isCancelled, self.currentPrepKey == key else {
                     try? FileManager.default.removeItem(at: rendered.renderedFileURL)
                     return
                 }
 
+                self.failedPrepKey = nil
+                self.failedPrepCount = 0
+                self.nextPrepRetryAt = nil
                 self.preparedRender = rendered
                 self.lastTelemetry = LiquidMixTelemetry(
                     source: refinedPlan.source,
@@ -244,8 +258,22 @@ final class LiquidMixRuntime {
             } catch {
                 SonivoDiagnostics.log("[LiquidMix] Prep failed: \(error.localizedDescription)", tag: "AUTOMIX")
                 AutoMixSessionLog.shared.event("lmx.prep.failed reason=\(error.localizedDescription)")
+                self.schedulePrepRetry(for: key)
             }
         }
+    }
+
+    private func schedulePrepRetry(for key: String) {
+        if currentPrepKey == key {
+            currentPrepKey = nil
+        }
+        if failedPrepKey == key {
+            failedPrepCount += 1
+        } else {
+            failedPrepKey = key
+            failedPrepCount = 1
+        }
+        nextPrepRetryAt = Date().addingTimeInterval(4.0)
     }
 
     func consumePreparedRender(outgoingID: UUID, incomingID: UUID) -> (plan: LiquidMixTransitionPlan, render: LiquidMixRenderResult)? {
@@ -278,10 +306,15 @@ final class LiquidMixRuntime {
         )
     }
 
-    func cancelPreparation(deletingTempFiles: Bool) {
+    func cancelPreparation(deletingTempFiles: Bool, resetRetry: Bool = true) {
         prepTask?.cancel()
         prepTask = nil
         currentPrepKey = nil
+        if resetRetry {
+            failedPrepKey = nil
+            failedPrepCount = 0
+            nextPrepRetryAt = nil
+        }
         preparedPair = nil
         preparedPlan = nil
         if deletingTempFiles, let render = preparedRender {

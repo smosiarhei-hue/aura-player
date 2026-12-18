@@ -88,6 +88,12 @@ class LiquidMixIntegrationTests(unittest.TestCase):
         runtime = (ROOT / "Sonivo" / "LiquidMixRuntime.swift").read_text(encoding="utf-8")
         self.assertIn("LiquidMixEncoderEngine.shared.refine", runtime)
         self.assertIn("LiquidMixTransitionRenderer.render", runtime)
+        self.assertIn("predecodedOutgoing", runtime)
+        self.assertIn("failedPrepKey", runtime)
+        self.assertIn("schedulePrepRetry", runtime)
+
+        diagnostics = (ROOT / "Sonivo" / "LiquidMixDiagnosticsView.swift").read_text(encoding="utf-8")
+        self.assertIn("if !snap.allReady", diagnostics)
 
         self.assertIn("LiquidMixRuntime.shared.ensureModelsDownloadedIfNeeded(userInitiated: false)", core)
         settings = (ROOT / "Sonivo" / "settingsview.swift").read_text(encoding="utf-8")
