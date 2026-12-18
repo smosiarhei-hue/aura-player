@@ -54,6 +54,23 @@ class DistortionWaveShakeTests(unittest.TestCase):
         self.assertIn('palette: waveColors', home)
         self.assertNotIn('GlassActionButton', home)
 
+        model = (ROOT / 'Sonivo/DistortionWaveModel.swift').read_text(encoding='utf-8')
+        for token in (
+            'var aberration: Double = 0.0',
+            'var strength: Double = 0.60',
+            'var rimStrength: Double = 0.60',
+            'var gatherGlow: Double = 0.0',
+        ):
+            self.assertIn(token, model)
+
+    def test_native_ios26_liquid_glass_tab_bar_without_duplicate_dock(self):
+        app = (ROOT / 'Sonivo/sonivoapp.swift').read_text(encoding='utf-8')
+        self.assertIn('.tabBarMinimizeBehavior(.onScrollDown)', app)
+        self.assertIn('.tabViewBottomAccessory {', app)
+        for obsolete in ('LiquidGlassTabBar', '.toolbar(.hidden, for: .tabBar)', 'UITabBarAppearance'):
+            self.assertNotIn(obsolete, app)
+        self.assertFalse((ROOT / 'Sonivo/LiquidGlassTabBar.swift').exists())
+
     @unittest.skipUnless(
         platform.system() == 'Darwin' and shutil.which('swiftc'),
         'Runs native DistortionWaveModel Swift fixture on macOS',

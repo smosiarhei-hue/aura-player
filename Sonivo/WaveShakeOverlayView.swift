@@ -173,30 +173,15 @@ struct ShaderShakeOverlayView: View {
 
     private var resolvedPalette: (c0: Color, c1: Color, c2: Color, c3: Color, ahead: Color, behind: Color) {
         let isLight = colorScheme == .light
-        let fallback: [Color] = isLight
-            ? [
-                Color(red: 0.16, green: 0.47, blue: 1.00),
-                Color(red: 0.08, green: 0.31, blue: 0.78),
-                Color(red: 0.71, green: 0.16, blue: 0.90),
-                Color(red: 0.00, green: 0.63, blue: 0.90)
-            ]
-            : [
-                Color(red: 0.16, green: 0.47, blue: 1.00),
-                Color(red: 0.35, green: 0.78, blue: 1.00),
-                Color(red: 0.71, green: 0.16, blue: 0.90),
-                Color(red: 0.92, green: 0.39, blue: 0.63)
-            ]
-        let merged = palette + fallback
-        let c0 = merged[0]
-        let c1 = merged[1]
-        let c2 = merged[2]
-        let c3 = merged[3]
+        // Original Liquid Glass Action Button wave palette: ['#18c8ff', '#2f6bff', '#5b3dff', '#19e0c4'].
+        let c0 = Color(red: 0.184, green: 0.420, blue: 1.000)
+        let c1 = Color(red: 0.094, green: 0.784, blue: 1.000)
+        let c2 = Color(red: 0.357, green: 0.239, blue: 1.000)
+        let c3 = Color(red: 0.098, green: 0.878, blue: 0.769)
         let ahead = isLight
-            ? Color(red: 0.24, green: 0.59, blue: 1.00)
-            : Color(red: 0.59, green: 0.90, blue: 1.00)
-        let behind = isLight
-            ? Color(red: 0.12, green: 0.27, blue: 0.86)
-            : Color(red: 0.35, green: 0.75, blue: 1.00)
+            ? Color(red: 0.184, green: 0.420, blue: 1.000)
+            : Color(red: 0.540, green: 0.920, blue: 1.000)
+        let behind = Color(red: 0.118, green: 0.275, blue: 0.863)
         return (c0, c1, c2, c3, ahead, behind)
     }
 
@@ -315,6 +300,6 @@ struct ShaderShakeOverlayView: View {
             }
             // Screen blending only adds light; it cannot darken content below.
             .blendMode(.screen)
-            .opacity(colorScheme == .dark ? ShaderImpulseTimeline.visibility(at: elapsed) * 0.05 : 0)
+            .opacity(0)
     }
 }

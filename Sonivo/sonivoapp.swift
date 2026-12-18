@@ -5,16 +5,6 @@ import UIKit
 struct SonivoApp: App {
     @Environment(\.scenePhase) private var scenePhase
     init() {
-        let appearance = UITabBarAppearance(); appearance.configureWithTransparentBackground()
-        appearance.stackedLayoutAppearance.normal.iconColor = .secondaryLabel
-        appearance.stackedLayoutAppearance.normal.titleTextAttributes = [.foregroundColor: UIColor.secondaryLabel]
-        appearance.stackedLayoutAppearance.selected.iconColor = .label
-        appearance.stackedLayoutAppearance.selected.titleTextAttributes = [.foregroundColor: UIColor.label]
-        appearance.inlineLayoutAppearance = appearance.stackedLayoutAppearance
-        appearance.compactInlineLayoutAppearance = appearance.stackedLayoutAppearance
-        let tabBar = UITabBar.appearance(); tabBar.standardAppearance = appearance; tabBar.scrollEdgeAppearance = appearance
-        tabBar.tintColor = .label; tabBar.unselectedItemTintColor = .secondaryLabel
-        
         // Smooth ProMotion deceleration (120/220Hz feel) — long buttery kinetic coasting
         UIScrollView.appearance().decelerationRate = UIScrollView.DecelerationRate.normal
         UIScrollView.appearance().bounces = true
@@ -106,38 +96,10 @@ struct RootView: View {
         }
         .modifier(SonivoLiveActivityLifecycle())
         .accessibilityIdentifier("sonivo.root.tabs")
-        .tint(themeManager.accentColor).tabBarMinimizeBehavior(.onScrollDown)
-        .toolbar(.hidden, for: .tabBar)
-        .safeAreaInset(edge: .bottom) {
-            VStack(spacing: 8) {
-                if miniVisible {
-                    NativeMiniPlayer(showPlayer: $showPlayer, zoomNamespace: playerTransition)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .background(
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .fill(.ultraThinMaterial)
-                                .glassEffect(.regular, in: .rect(cornerRadius: 18))
-                                .sonivoMetal(corner: 18, emphasis: 0.22)
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .shadow(color: .black.opacity(0.18), radius: 14, x: 0, y: 6)
-                        .padding(.horizontal, 16)
-                        .transition(.asymmetric(
-                            insertion: .move(edge: .bottom).combined(with: .opacity),
-                            removal: .opacity.combined(with: .scale(scale: 0.95))
-                        ))
-                }
-
-                LiquidGlassTabBar(
-                    selectedTab: $tab,
-                    isLoggedIn: ym.isUserLoggedIn,
-                    accentColor: themeManager.accentColor
-                )
-                .padding(.horizontal, 16)
-                .padding(.bottom, 4)
-            }
-            .animation(SN.spring, value: miniVisible)
+        .tint(themeManager.accentColor)
+        .tabBarMinimizeBehavior(.onScrollDown)
+        .tabViewBottomAccessory {
+            if miniVisible { NativeMiniPlayer(showPlayer: $showPlayer, zoomNamespace: playerTransition) }
         }
         .sheet(item: $rootSheet) { sheet in
             switch sheet {

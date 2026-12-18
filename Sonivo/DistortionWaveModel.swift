@@ -53,36 +53,36 @@ nonisolated enum DistortionWaveMath {
 }
 
 nonisolated struct DistortionWaveStyle: Sendable {
-    var anticipation: Double = 0.16
-    var travel: Double = 1.68
+    var anticipation: Double = 0.18
+    var travel: Double = 2.15
     var launchGap: Double = 0.0
     var linger: Double = -0.22
-    var rimFade: Double = 1.65
-    var hairlineLinger: Double = 0.36
-    var hairlineFade: Double = 1.45
+    var rimFade: Double = 1.60
+    var hairlineLinger: Double = 0.58
+    var hairlineFade: Double = 1.65
 
-    var pull: Double = 22.0
-    var inhale: Double = 44.0
-    var gatherGlow: Double = 0.32
-    var gatherDots: Double = 1.0
+    var pull: Double = 14.4
+    var inhale: Double = 33.6
+    var gatherGlow: Double = 0.0
+    var gatherDots: Double = 0.0
 
-    var amplitude: Double = 28.0
-    var lensWidth: Double = 132.0
-    var aberration: Double = 0.72
-    var swell: Double = 18.0
+    var amplitude: Double = 20.4
+    var lensWidth: Double = 90.0
+    var aberration: Double = 0.0
+    var swell: Double = 13.2
 
-    var blur: Double = 14.0
-    var blurAhead: Double = 72.0
-    var blurBehind: Double = 185.0
+    var blur: Double = 10.8
+    var blurAhead: Double = 54.0
+    var blurBehind: Double = 144.0
 
-    var lead: Double = 104.0
-    var tail: Double = 236.0
-    var strength: Double = 0.90
+    var lead: Double = 78.0
+    var tail: Double = 180.0
+    var strength: Double = 0.60
 
     var rimWidth: Double = 14.0
-    var rimStrength: Double = 0.84
-    var rimSoftness: Double = 250.0
-    var cornerRadius: Double = 52.0
+    var rimStrength: Double = 0.60
+    var rimSoftness: Double = 205.8
+    var cornerRadius: Double = 48.0
     var rimPulse: Double = 0.60
 
     var hairlineWidth: Double = 1.5
@@ -90,12 +90,12 @@ nonisolated struct DistortionWaveStyle: Sendable {
     var hairlineWhite: Double = 0.95
 
     var particleCount: Int = 89
-    var particleSize: Double = 1.9
-    var particleReach: Double = 120.0
-    var particleFlight: Double = 24.0
-    var particleGap: Double = 14.0
-    var particleLife: Double = 2.25
-    var particleSpread: Double = 0.76
+    var particleSize: Double = 1.8
+    var particleReach: Double = 90.0
+    var particleFlight: Double = 18.0
+    var particleGap: Double = 11.0
+    var particleLife: Double = 2.38
+    var particleSpread: Double = 0.64
 
     static let totalDuration: TimeInterval = 2.6
     static let shakeDefault = DistortionWaveStyle()
