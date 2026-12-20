@@ -216,6 +216,10 @@ public enum LiquidMixTransitionRenderer {
         var rollPlayPos = 0
         var rollArmed = plan.style == .quickDropCut
         var tapeBrakeTriggered = false
+    var nativeBpmReturnTriggered = false
+    var inKickGlueEnv: Float = 0
+    let kickAttackCoeff: Float = expf(-1.0 / (0.008 * Float(sr)))
+    let kickReleaseCoeff: Float = expf(-1.0 / (0.14 * Float(sr)))
         var phase3RateReleased = false
 
         var gatePhase = 0.0
@@ -322,11 +326,30 @@ public enum LiquidMixTransitionRenderer {
                 }
             }
 
-            let tapeBrakeStart = max(0.18, dropT - 0.10)
-            if plan.style == .tapeStopDrop && !tapeBrakeTriggered && t >= tapeBrakeStart && loopPlayer == nil {
+            // Smooth end-of-AutoMix return to Track B's native 1.0x BPM (prevents abrupt speed snap after handover)
+            if !nativeBpmReturnTriggered && plan.isBeatMatched && t >= 0.78 && abs(plan.incomingTempoRatio - 1.0) >= 0.008 {
+                nativeBpmReturnTriggered = true
+                let returnSec = min(max((0.985 - t) * plan.blendDurationSeconds, 0.80), 4.5)
+                inStretch.rampRate(to: 1.0, durationSeconds: returnSec)
+            }
+
+            // Adaptive tempo-matched turntable vinyl-brake landing STRICTLY on dropT (never overshooting or warping off-drop crossfades!)
+            let isShortBeatMatchedDrop = !rollArmed &&
+                plan.isBeatMatched &&
+                dropT >= 0.30 && dropT <= 0.68 &&
+                (plan.phraseBars <= 4 || plan.blendDurationSeconds <= 11.5) &&
+                (plan.style == .vocalSafeCut || plan.style == .filterEchoSweep)
+            let maxTapeBrakeSec = max(1.0, plan.blendDurationSeconds * 0.36)
+            let maxShortBrakeSec = max(0.80, plan.blendDurationSeconds * 0.26)
+            let brakeDur = plan.style == .tapeStopDrop
+                ? min(max(4.0 * effectiveBeatSec, 1.45), min(2.90, maxTapeBrakeSec))
+                : min(max(2.5 * effectiveBeatSec, 0.95), min(1.85, maxShortBrakeSec))
+            let brakeSpanT = brakeDur / max(2.0, plan.blendDurationSeconds)
+            let tapeBrakeStart = min(max(0.12, dropT - brakeSpanT), max(0.12, dropT - 0.04))
+            if (plan.style == .tapeStopDrop || isShortBeatMatchedDrop) && !tapeBrakeTriggered && t >= tapeBrakeStart && loopPlayer == nil {
                 tapeBrakeTriggered = true
-                let brakeDur = min(max(plan.blendDurationSeconds * 0.14, 0.40), 0.78)
-                outStretch.rampRate(to: 0.10, durationSeconds: brakeDur)
+                let minBrakeRate: Float = plan.style == .tapeStopDrop ? 0.08 : 0.20
+                outStretch.rampVinylBrake(to: minBrakeRate, durationSeconds: brakeDur)
             }
 
             let sIn = inStretch.nextFrame()
@@ -471,10 +494,34 @@ public enum LiquidMixTransitionRenderer {
                 outEcho.processFrame(&outInstL, &outInstR, sendAmount: p.echoSendOut, wetLevel: p.echoWetOut)
             }
 
+            let inEnergy = max(abs(inInstL), abs(inInstR))
+            let kCoeff = inEnergy > inKickGlueEnv ? kickAttackCoeff : kickReleaseCoeff
+            inKickGlueEnv = kCoeff * inKickGlueEnv + (1.0 - kCoeff) * inEnergy
+
             if outHasStems {
-                outVocL *= busScale; outVocR *= busScale
-                if p.vocEchoSendOut > 0.01 || p.vocEchoWetOut > 0.01 {
-                    outVocEcho.processFrame(&outVocL, &outVocR, sendAmount: p.vocEchoSendOut, wetLevel: p.vocEchoWetOut, dryGain: p.vocOutGain)
+                let isVocOverBeat = plan.style == .mashupVocalOverBeat || plan.style == .mashupStemBridge
+                let beatRideActive = isVocOverBeat && p.lowIn > 0.22 && p.vocOutGain > 0.18
+                // Gentle kick-keyed micro-sidechain glue so overlapping Vocal A locks into Beat B's rhythm
+                let vocBeatDuck: Float = beatRideActive
+                    ? min(max(1.0 - 0.16 * min(max(inKickGlueEnv * 2.4, 0.0), 1.0), 0.82), 1.0)
+                    : 1.0
+                outVocL *= busScale * vocBeatDuck
+                outVocR *= busScale * vocBeatDuck
+                // Mono-compatible complementary stereo micro-wrap inside Beat B's stereo field
+                if beatRideActive {
+                    let midV = 0.5 * (outVocL + outVocR) * 0.96
+                    let sideV = 0.5 * (outVocL - outVocR) * 1.24
+                    outVocL = midV + sideV
+                    outVocR = midV - sideV
+                }
+                let effVocSend: Float = beatRideActive ? max(p.vocEchoSendOut, 0.34) : p.vocEchoSendOut
+                let vocInActive: Float = min(max((envVocIn - 0.018) / 0.14, 0.0), 1.0)
+                let effVocWet: Float = (beatRideActive ? max(p.vocEchoWetOut, 0.28) : p.vocEchoWetOut) * (beatRideActive ? (1.0 - 0.85 * vocInActive) : 1.0)
+                if beatRideActive && p.reverbWash < 0.22 {
+                    p.reverbWash = 0.22 * (1.0 - 0.85 * vocInActive)
+                }
+                if effVocSend > 0.01 || effVocWet > 0.01 {
+                    outVocEcho.processFrame(&outVocL, &outVocR, sendAmount: effVocSend, wetLevel: effVocWet, dryGain: p.vocOutGain)
                 } else {
                     outVocL *= p.vocOutGain; outVocR *= p.vocOutGain
                 }

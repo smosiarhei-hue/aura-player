@@ -557,6 +557,11 @@ public final class WsolaTimeStretch {
     private var targetRate: Float = 1.0
     private var rateStep: Float = 0.0
     private var rampFramesRemaining = 0
+    private var isVinylBrake = false
+    private var vinylBrakeStartRate: Float = 1.0
+    private var vinylBrakeTargetRate: Float = 0.08
+    private var vinylBrakeTotalFrames = 0
+    private var vinylBrakeElapsedFrames = 0
 
     public var consumedSourceSeconds: Double {
         anaPos / Double(sr)
@@ -606,12 +611,55 @@ public final class WsolaTimeStretch {
     public func rampRate(to newRate: Float, durationSeconds: Double) {
         let clamped = min(max(newRate, 0.82), 1.18)
         let frames = max(1, Int(durationSeconds * Double(sr)))
+        isVinylBrake = false
         targetRate = clamped
         rateStep = (clamped - rate) / Float(frames)
         rampFramesRemaining = frames
     }
 
+    public func rampVinylBrake(to minRate: Float = 0.08, durationSeconds: Double) {
+        let clamped = min(max(minRate, 0.08), 0.90)
+        let frames = max(1, Int(durationSeconds * Double(sr)))
+        vinylBrakeStartRate = min(max(rate, 0.65), 1.25)
+        vinylBrakeTargetRate = clamped
+        vinylBrakeTotalFrames = frames
+        vinylBrakeElapsedFrames = 0
+        targetRate = clamped
+        rampFramesRemaining = frames
+        isVinylBrake = true
+        // Reset WSOLA so varispeed pitch+tempo slowdown runs cleanly without artifacts.
+        initialized = false
+        outPos = 0
+        outAvail = 0
+    }
+
     public func nextFrame() -> (fullL: Float, fullR: Float, vocL: Float, vocR: Float, instL: Float, instR: Float, eof: Bool) {
+        if isVinylBrake {
+            if rampFramesRemaining > 0 && vinylBrakeTotalFrames > 0 {
+                vinylBrakeElapsedFrames += 1
+                let u = min(max(Float(vinylBrakeElapsedFrames) / Float(max(1, vinylBrakeTotalFrames)), 0.0), 1.0)
+                // Heavy-platter turntable inertia curve: holds steady near beat, spools smoothly into drop.
+                let inertia = powf(u, 2.20)
+                rate = vinylBrakeStartRate * (1.0 - inertia) + vinylBrakeTargetRate * inertia
+                rampFramesRemaining -= 1
+                if rampFramesRemaining == 0 { rate = vinylBrakeTargetRate }
+            }
+            let idx = Int(anaPos)
+            guard idx < totalFrames else { return (0, 0, 0, 0, 0, 0, true) }
+            let nextIdx = min(totalFrames - 1, idx + 1)
+            let frac = Float(anaPos - Double(idx))
+            let b0 = idx * 2
+            let b1 = nextIdx * 2
+            let fL = fullSrc[b0] + (fullSrc[b1] - fullSrc[b0]) * frac
+            let fR = fullSrc[b0 + 1] + (fullSrc[b1 + 1] - fullSrc[b0 + 1]) * frac
+            let vL = vocSrc.map { $0[b0] + ($0[b1] - $0[b0]) * frac } ?? 0
+            let vR = vocSrc.map { $0[b0 + 1] + ($0[b1 + 1] - $0[b0 + 1]) * frac } ?? 0
+            let iL = instSrc.map { $0[b0] + ($0[b1] - $0[b0]) * frac } ?? fL
+            let iR = instSrc.map { $0[b0 + 1] + ($0[b1 + 1] - $0[b0 + 1]) * frac } ?? fR
+            anaPos += Double(max(0.05, rate))
+            return (fL, fR, vL, vR, iL, iR, false)
+        }
+
         if rampFramesRemaining > 0 {
             rate += rateStep
             rampFramesRemaining -= 1

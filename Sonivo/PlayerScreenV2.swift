@@ -1536,13 +1536,23 @@ struct PlayerScreenV2: View {
             .frame(maxWidth: .infinity)
 
             Button(action: togglePlayback) {
-                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 34, weight: .bold))
-                    .offset(x: player.isPlaying ? 0 : 2)
-                    .contentTransition(.symbolEffect(.replace.byLayer))
-                    .frame(width: 60, height: 56)
-                    .contentShape(Rectangle())
+                ZStack {
+                    if player.isTransitionActive && !reduceMotion {
+                        WavyNeuralPlayRing(bassEnergy: bassEnergy)
+                            .frame(width: 84, height: 84)
+                            .allowsHitTesting(false)
+                            .transition(.opacity.combined(with: .scale(scale: 0.88)))
+                    }
+                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 34, weight: .bold))
+                        .offset(x: player.isPlaying ? 0 : 2)
+                        .scaleEffect(player.isTransitionActive ? 0.86 : 1.0)
+                        .contentTransition(.symbolEffect(.replace.byLayer))
+                }
+                .frame(width: 60, height: 56)
+                .contentShape(Rectangle())
             }
+            .animation(.smooth(duration: 0.35), value: player.isTransitionActive)
             .frame(maxWidth: .infinity)
             .disabled(player.isLoading)
 
@@ -2291,12 +2301,50 @@ struct PlayerTimelineSection<Center: View>: View {
                     }
 
                     Capsule(style: .continuous)
-                        .fill(SN.ink.opacity(mixing ? 1.0 : 0.92))
-                        .frame(width: max(0, width), height: trackHeight)
+                        .fill(
+                            mixing
+                                ? AnyShapeStyle(
+                                    LinearGradient(
+                                        colors: [
+                                            Color(red: 0.22, green: 0.91, blue: 1.0),
+                                            Color(red: 0.55, green: 0.36, blue: 0.96),
+                                            Color(red: 0.91, green: 0.28, blue: 0.72),
+                                            Color(red: 1.0, green: 0.86, blue: 0.30)
+                                        ],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                )
+                                : AnyShapeStyle(SN.ink.opacity(0.92))
+                        )
+                        .frame(width: max(0, width), height: mixing ? max(trackHeight, 5) : trackHeight)
+                        .overlay {
+                            if mixing {
+                                Capsule(style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.45), lineWidth: 0.6)
+                            }
+                        }
+                        .shadow(color: mixing ? Color(red: 0.55, green: 0.36, blue: 0.96).opacity(0.48) : .clear, radius: mixing ? 8 : 0)
                         // Hard snap on Automix handoff (display track / duration change) — no morph.
                         .transaction { tx in
                             if mixing && !isScrubbing { tx.animation = nil }
                         }
+
+                    if mixing && !isScrubbing {
+                        Text("AutoMix · \(Int(round(min(1, max(0, player.transitionProgress)) * 100)))%")
+                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.95))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .background(.ultraThinMaterial, in: Capsule(style: .continuous))
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .strokeBorder(Color(red: 0.22, green: 0.91, blue: 1.0).opacity(0.48), lineWidth: 0.7)
+                            )
+                            .shadow(color: .black.opacity(0.32), radius: 6, y: 2)
+                            .position(x: max(48, min(geo.size.width - 48, width)), y: max(0, geo.size.height * 0.5 - 16))
+                            .allowsHitTesting(false)
+                    }
 
                     if isScrubbing {
                         Circle()
@@ -3169,6 +3217,92 @@ struct PlayerAmbientCoverGlow: View {
         }
         .allowsHitTesting(false)
         .ignoresSafeArea()
+    }
+}
+
+/// Organic 3-layer sinusoidal neural-prism ring reacting to live sub-bass energy during AutoMix.
+private struct WavyNeuralRingShape: Shape {
+    var baseRadius: CGFloat
+    var amplitude: CGFloat
+    var phase: Double
+    var freqA: Double
+    var freqB: Double
+
+    func path(in rect: CGRect) -> Path {
+        let cx = rect.midX
+        let cy = rect.midY
+        let steps = 72
+        var path = Path()
+        for i in 0...steps {
+            let a = (Double(i) / Double(steps)) * .pi * 2.0
+            let wave = sin(a * freqA + phase) * 0.68 + sin(a * freqB - phase * 1.35) * 0.32
+            let r = baseRadius + amplitude * CGFloat(wave)
+            let pt = CGPoint(x: cx + cos(a) * r, y: cy + sin(a) * r)
+            if i == 0 {
+                path.move(to: pt)
+            } else {
+                path.addLine(to: pt)
+            }
+        }
+        path.closeSubpath()
+        return path
+    }
+}
+
+private struct WavyNeuralPlayRing: View {
+    let bassEnergy: CGFloat
+
+    private static let neuralGradient = AngularGradient(
+        gradient: Gradient(colors: [
+            Color(red: 0.22, green: 0.91, blue: 1.0),
+            Color(red: 0.55, green: 0.36, blue: 0.96),
+            Color(red: 0.91, green: 0.28, blue: 0.72),
+            Color(red: 1.0, green: 0.86, blue: 0.30),
+            Color(red: 0.22, green: 0.91, blue: 1.0)
+        ]),
+        center: .center
+    )
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let organic = max(Double(bassEnergy), 0.24 + 0.14 * sin(t * 3.8) + 0.08 * sin(t * 7.1))
+            ZStack {
+                WavyNeuralRingShape(
+                    baseRadius: 31,
+                    amplitude: CGFloat(3.4 + organic * 5.2),
+                    phase: t * 1.35 + 1.8,
+                    freqA: 7,
+                    freqB: 11
+                )
+                .stroke(Self.neuralGradient, lineWidth: 5.5)
+                .blur(radius: 6)
+                .opacity(0.68)
+
+                WavyNeuralRingShape(
+                    baseRadius: 29.5,
+                    amplitude: CGFloat(2.6 + organic * 4.2),
+                    phase: -t * 1.9 + 0.9,
+                    freqA: 5,
+                    freqB: 9
+                )
+                .stroke(Self.neuralGradient, lineWidth: 2.2)
+                .shadow(color: Color(red: 0.22, green: 0.91, blue: 1.0).opacity(0.55), radius: 5)
+                .opacity(0.88)
+
+                WavyNeuralRingShape(
+                    baseRadius: 28,
+                    amplitude: CGFloat(1.9 + organic * 3.2),
+                    phase: t * 2.4,
+                    freqA: 6,
+                    freqB: 10
+                )
+                .stroke(Self.neuralGradient, lineWidth: 1.6)
+                .shadow(color: Color(red: 1.0, green: 0.86, blue: 0.30).opacity(0.55), radius: 4)
+                .opacity(0.95)
+            }
+            .drawingGroup(opaque: false)
+        }
     }
 }
 

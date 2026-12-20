@@ -301,11 +301,19 @@ public actor LiquidMixEncoderEngine {
             ? min(outgoing.durationSeconds, outgoing.contentEndSeconds + 0.35)
             : outgoing.durationSeconds
 
-        if baseline.isBeatMatched && bars >= 4 && Double(bars * 4) * period < 12.0 && bars * 2 <= 16 && lo.validBeats >= bars * 8 {
+        if baseline.isBeatMatched && bars >= 4 && Double(bars * 4) * period < 16.0 && bars * 2 <= 16 && lo.validBeats >= bars * 8 {
             bars *= 2
+        } else if bars == 4 &&
+                  outgoing.durationSeconds >= 60.0 &&
+                  incoming.durationSeconds >= 45.0 &&
+                  lo.validBeats >= 24 &&
+                  style != .tapeStopDrop &&
+                  Double(8 * 4) * period <= 24.5 &&
+                  lo.validBeats >= 32 {
+            bars = 8
         }
 
-        let estBlend = min(32.0, Double(bars * 4) * period)
+        let estBlend = min(24.5, Double(bars * 4) * period)
         if (style == .mashupVocalOverBeat || style == .mashupStemBridge),
            let outLyrics,
            outLyrics.hasRepeatedOutroPhrase,
@@ -348,9 +356,9 @@ public actor LiquidMixEncoderEngine {
         while bars >= 2 {
             blend = Double(bars * 4) * period
             if !baseline.isBeatMatched {
-                blend = bars >= 8 ? min(max(blend, 12.2), 14.5) : min(max(blend, 6.2), 10.5)
+                blend = bars >= 8 ? min(max(blend, 15.0), 18.5) : min(max(blend, 9.0), 13.5)
             }
-            blend = min(blend, 32.0)
+            blend = min(blend, 24.5)
             trigger = tCue - preSrc
             if trigger >= minOutStart && trigger + preSrc + blend <= effectiveOutEnd - 0.35 {
                 ok = true
@@ -504,8 +512,8 @@ public actor LiquidMixEncoderEngine {
         }
 
         if style != .mashupReverseOverBeat && style != .tapeStopDrop && style != .quickDropCut {
-            let minSwT = outVocal >= 0.20 ? 0.50 : ((!baseline.isBeatMatched || keyClash || bars <= 4) ? 0.38 : 0.44)
-            let maxSwT = outVocal >= 0.20 ? 0.76 : ((!baseline.isBeatMatched || keyClash || bars <= 4) ? 0.62 : 0.78)
+            let minSwT = style == .mashupVocalOverBeat ? 0.58 : (outVocal >= 0.20 ? 0.50 : ((!baseline.isBeatMatched || keyClash || bars <= 4) ? 0.38 : 0.44))
+            let maxSwT = outVocal >= 0.20 ? 0.78 : ((!baseline.isBeatMatched || keyClash || bars <= 4) ? 0.64 : 0.78)
             vocSwitchT = Self.snapVocSwitchToPhrasePause(
                 lo,
                 blendStartSec: trigger + preSrc,
