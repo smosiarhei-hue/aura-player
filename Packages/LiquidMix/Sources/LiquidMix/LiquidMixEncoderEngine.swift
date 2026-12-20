@@ -119,13 +119,14 @@ public actor LiquidMixEncoderEngine {
 
         let outVocal = Self.meanSeqCol(outgoing.seqOut, col: 128, from: Self.steps - 24, to: Self.steps)
         let inVocal = Self.meanSeqCol(incoming.seqIn, col: 128, from: 0, to: 24)
-        let s1: Int64 = Int64(round(outgoing.bpm * 10)) &* 31
-        let s2: Int64 = Int64(outgoing.keyIndex) &* 131
-        let s3: Int64 = Int64(round(incoming.bpm * 10)) &* 997
-        let s4: Int64 = Int64(incoming.keyIndex) &* 4099
-        let s5: Int64 = Int64(recentStyles?.count ?? 0)
-        let seedXor: Int64 = ((s1 ^ s2) ^ (s3 ^ s4)) ^ s5
-        let pairSeed = abs(Int(truncatingIfNeeded: seedXor))
+        // Deterministic FNV-1a style seed (no Int.min abs() overflow)
+        let pairSeed = Self.computeDeterministicPairSeed(
+            bpmA: outgoing.bpm,
+            keyA: outgoing.keyIndex,
+            bpmB: incoming.bpm,
+            keyB: incoming.keyIndex,
+            historyCount: recentStyles?.count ?? 0
+        )
 
         let probs = Self.softmaxWithTemperature(style, temperature: 1.0)
         let pick = Self.selectDiverseStyle(
@@ -230,8 +231,8 @@ public actor LiquidMixEncoderEngine {
         let maxKeyConf = max(effConfA, effConfB)
         let camelotDist = Self.camelotDistance(effKeyA, effKeyB)
         let harmonyScore = Float(max(0.0, 1.0 - Double(camelotDist) / 6.0))
-        let keyClash = (camelotDist >= 2 && minKeyConf >= 0.20)
-            || (camelotDist >= 3 && maxKeyConf >= 0.24)
+        // Never flag a key clash or trigger pitch shifting when either track's key confidence is unreliable.
+        let keyClash = (camelotDist >= 2 && minKeyConf >= 0.28)
             || (!LiquidMixBeatTracker.isHarmonicallyCompatible(outgoing.camelotKey, incoming.camelotKey)
                 && outgoing.keyConfidence >= 0.28 && incoming.keyConfidence >= 0.28)
 
@@ -637,6 +638,19 @@ public actor LiquidMixEncoderEngine {
         guard beats.count >= 8 else { return nil }
         let downs = pickPeaks(downP, threshold: 0.30, minDist: 35)
 
+        let nb = beats.count
+        var gaps = (0..<(nb - 1)).map { Double(beats[$0 + 1] - beats[$0]) }
+        gaps.sort()
+        let med = gaps[gaps.count / 2]
+
+        // Recover integer musical beat positions so missed beats never shift bar/downbeat phase.
+        var musicalBeatIndex = [Int](repeating: 0, count: nb)
+        for i in 1..<nb {
+            let g = Double(beats[i] - beats[i - 1])
+            let step = med > 1.0 ? max(1, Int(round(g / med))) : 1
+            musicalBeatIndex[i] = musicalBeatIndex[i - 1] + step
+        }
+
         var phase = 0
         if !downs.isEmpty {
             var counts = [0, 0, 0, 0]
@@ -650,15 +664,10 @@ public actor LiquidMixEncoderEngine {
                         best = k
                     }
                 }
-                counts[best % 4] += 1
+                counts[musicalBeatIndex[best] % 4] += 1
             }
             for p in 1..<4 where counts[p] > counts[phase] { phase = p }
         }
-
-        let nb = beats.count
-        var gaps = (0..<(nb - 1)).map { Double(beats[$0 + 1] - beats[$0]) }
-        gaps.sort()
-        let med = gaps[gaps.count / 2]
 
         var rows = [Float](repeating: 0, count: nb * inDim)
         for k in 0..<nb {
@@ -690,7 +699,7 @@ public actor LiquidMixEncoderEngine {
 
             rows[o + 144] = mood[f * 2]
             rows[o + 145] = mood[f * 2 + 1]
-            rows[o + 146 + (((k - phase) % 4) + 4) % 4] = 1
+            rows[o + 146 + (((musicalBeatIndex[k] - phase) % 4) + 4) % 4] = 1
             rows[o + 150] = 1
         }
 
@@ -735,6 +744,26 @@ public actor LiquidMixEncoderEngine {
         )
     }
 
+    private static func computeDeterministicPairSeed(
+        bpmA: Double,
+        keyA: Int,
+        bpmB: Double,
+        keyB: Int,
+        historyCount: Int
+    ) -> Int {
+        var h: UInt32 = 2_166_136_261
+        func mix(_ v: Int) {
+            h ^= UInt32(bitPattern: Int32(truncatingIfNeeded: v))
+            h = h &* 16_777_619
+        }
+        mix(Int(round(bpmA * 10)))
+        mix(keyA)
+        mix(Int(round(bpmB * 10)))
+        mix(keyB)
+        mix(historyCount)
+        return Int(h & 0x7FFF_FFFF)
+    }
+
     public static func selectDiverseStyle(
         styleLogits: [Float],
         recentStyles: [LiquidMixTransitionStyle]?,
@@ -758,7 +787,7 @@ public actor LiquidMixEncoderEngine {
 
         let probs = softmaxWithTemperature(styleLogits, temperature: 1.0)
         let rec = recentStyles ?? []
-        let seed = abs(pairSeed)
+        let seed = pairSeed & 0x7FFF_FFFF
         var pick = -1
         var bestScore: Float = -1
 
@@ -774,11 +803,11 @@ public actor LiquidMixEncoderEngine {
                     let hasViableAlt = (0..<limit).contains { j in
                         j != i && allowed[j] && probs[j] >= 0.015
                     }
-                    p *= hasViableAlt ? 0.015 : 0.45
+                    p *= hasViableAlt ? 0.45 : 0.70
                 } else if rec.count > 1, rec[rec.count - 2] == enumVal {
-                    p *= 0.45
+                    p *= 0.70
                 } else if rec.contains(enumVal) {
-                    p *= 0.72
+                    p *= 0.88
                 }
             }
 

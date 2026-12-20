@@ -55,15 +55,12 @@ public enum LiquidMixAnalyzer {
         let contentEnd = detectContentEndSeconds(mono: monoSamples, sampleRate: sampleRate, windowStartSec: windowStartSeconds, totalDurationSec: totalDurationSeconds)
         let (goertzelKey, goertzelConf) = LiquidMixBeatTracker.estimateCamelotKey(monoSamples: monoSamples, sampleRate: sampleRate)
 
-        let effKey: String?
-        let effKeyConf: Double
-        if let profile, profile.keyProb >= 0.16 && profile.keyProb >= Double(goertzelConf) * 0.65 {
-            effKey = profile.camelotKey
-            effKeyConf = profile.keyProb
-        } else {
-            effKey = goertzelKey ?? profile?.camelotKey
-            effKeyConf = max(Double(goertzelConf), profile?.keyProb ?? 0.0)
-        }
+        let (effKey, effKeyConf) = resolveCamelotKey(
+            dspKey: goertzelKey,
+            dspConfidence: Double(goertzelConf),
+            neuralKey: profile?.camelotKey,
+            neuralConfidence: profile?.keyProb ?? 0.0
+        )
 
         let vocalScore: Double
         let lowEnergyRatio: Double
@@ -157,15 +154,12 @@ public enum LiquidMixAnalyzer {
         let firstAudible = detectFirstAudibleSeconds(mono: monoSamples, sampleRate: sampleRate, windowStartSec: windowStartSeconds)
         let (goertzelKey, goertzelConf) = LiquidMixBeatTracker.estimateCamelotKey(monoSamples: monoSamples, sampleRate: sampleRate)
 
-        let effKey: String?
-        let effKeyConf: Double
-        if let profile, profile.keyProb >= 0.16 && profile.keyProb >= Double(goertzelConf) * 0.65 {
-            effKey = profile.camelotKey
-            effKeyConf = profile.keyProb
-        } else {
-            effKey = goertzelKey ?? profile?.camelotKey
-            effKeyConf = max(Double(goertzelConf), profile?.keyProb ?? 0.0)
-        }
+        let (effKey, effKeyConf) = resolveCamelotKey(
+            dspKey: goertzelKey,
+            dspConfidence: Double(goertzelConf),
+            neuralKey: profile?.camelotKey,
+            neuralConfidence: profile?.keyProb ?? 0.0
+        )
 
         var firstVocalSec = -1.0
         var vocalScore = 0.45
@@ -230,6 +224,25 @@ public enum LiquidMixAnalyzer {
         )
     }
 
+    private static func resolveCamelotKey(
+        dspKey: String?,
+        dspConfidence: Double,
+        neuralKey: String?,
+        neuralConfidence: Double
+    ) -> (String?, Double) {
+        let hasNeural = neuralKey.map { !$0.isEmpty } ?? false
+        let hasDsp = dspKey.map { !$0.isEmpty } ?? false
+        if !hasNeural { return (dspKey, dspConfidence) }
+        if !hasDsp { return (neuralKey, neuralConfidence) }
+        if dspKey?.caseInsensitiveCompare(neuralKey ?? "") == .orderedSame {
+            return (dspKey, max(dspConfidence, neuralConfidence))
+        }
+        // Never attach the loser's confidence score to the winning key guess.
+        return neuralConfidence > dspConfidence
+            ? (neuralKey, neuralConfidence * 0.80)
+            : (dspKey, dspConfidence * 0.80)
+    }
+
     // MARK: - Baseline Transition Planner & Trigger Alignment
 
     public static func planTransition(
@@ -251,7 +264,11 @@ public enum LiquidMixAnalyzer {
         let loudnessGain = Float(min(max(outgoing.rmsLevel / max(0.015, incoming.rmsLevel), 0.62), 1.00))
 
         if mode == .crossfade {
-            let fadeDur = min(max(min(outgoing.durationSeconds, incoming.durationSeconds) * 0.24, 8.5), 13.0)
+            let entry = min(max(incoming.suggestedEntrySeconds, 0.0), min(2.0, max(0.0, incoming.durationSeconds - 1.0)))
+            let requestedFade = min(max(min(outgoing.durationSeconds, incoming.durationSeconds) * 0.24, 8.5), 13.0)
+            let availableOut = max(0.0, outgoing.durationSeconds - 1.50)
+            let availableIn = max(0.0, incoming.durationSeconds - entry - 0.50)
+            let fadeDur = max(0.5, min(requestedFade, min(availableOut, availableIn)))
             let trigger = max(1.0, outgoing.durationSeconds - fadeDur - 0.50)
             return LiquidMixTransitionPlan(
                 shouldMix: true,
@@ -260,7 +277,7 @@ public enum LiquidMixAnalyzer {
                 preHoldSeconds: 0.0,
                 blendDurationSeconds: fadeDur,
                 handoverFraction: 0.50,
-                incomingEntrySec: min(incoming.suggestedEntrySeconds, 2.0),
+                incomingEntrySec: entry,
                 outgoingLoopTempoRatio: 1.0,
                 incomingTempoRatio: 1.0,
                 incomingGain: loudnessGain,
