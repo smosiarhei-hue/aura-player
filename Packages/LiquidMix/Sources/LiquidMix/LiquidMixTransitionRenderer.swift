@@ -507,10 +507,10 @@ public enum LiquidMixTransitionRenderer {
                     : 1.0
                 outVocL *= busScale * vocBeatDuck
                 outVocR *= busScale * vocBeatDuck
-                // Mono-compatible complementary stereo micro-wrap inside Beat B's stereo field
+                // Keep AI-separated vocal centered & artifact-free: tighten noisy side-channel hiss instead of boosting it
                 if beatRideActive {
-                    let midV = 0.5 * (outVocL + outVocR) * 0.96
-                    let sideV = 0.5 * (outVocL - outVocR) * 1.24
+                    let midV = 0.5 * (outVocL + outVocR)
+                    let sideV = 0.5 * (outVocL - outVocR) * 0.78
                     outVocL = midV + sideV
                     outVocR = midV - sideV
                 }
