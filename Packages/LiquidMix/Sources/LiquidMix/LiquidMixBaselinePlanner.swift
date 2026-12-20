@@ -261,7 +261,7 @@ public enum LiquidMixAnalyzer {
             return makeDisabledPlan(outgoing: outgoing, incoming: incoming, reason: "track_too_short")
         }
 
-        let loudnessGain = Float(min(max(outgoing.rmsLevel / max(0.015, incoming.rmsLevel), 0.62), 1.00))
+        let loudnessGain = Float(min(max(outgoing.rmsLevel / max(0.015, incoming.rmsLevel), 0.62), 1.60))
 
         if mode == .crossfade {
             let entry = min(max(incoming.suggestedEntrySeconds, 0.0), min(2.0, max(0.0, incoming.durationSeconds - 1.0)))

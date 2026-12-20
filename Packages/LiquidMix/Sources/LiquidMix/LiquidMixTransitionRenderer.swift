@@ -236,7 +236,7 @@ public enum LiquidMixTransitionRenderer {
 
         let outHasStems = outStems != nil
         let inHasStems = inStems != nil
-        let inGain = min(max(plan.incomingGain, 0.55), 1.05)
+        let inGain = min(max(plan.incomingGain.isFinite ? plan.incomingGain : 1.0, 0.55), 1.60)
 
         for f in 0..<totalFrames {
             // 1. PreHold Phase
@@ -353,14 +353,18 @@ public enum LiquidMixTransitionRenderer {
             }
 
             let sIn = inStretch.nextFrame()
+            // Ramp boosted/attenuated inGain smoothly back to unity (1.0) over t=0.72..0.96 so dry Track B resumes seamlessly.
+            let tailU = min(max((t - 0.72) / 0.24, 0.0), 1.0)
+            let tailRamp = Float(0.5 - 0.5 * cos(.pi * tailU))
+            let frameInGain = inGain + (1.0 - inGain) * tailRamp
             var inInstL: Float = 0, inInstR: Float = 0
             var inVocL: Float = 0, inVocR: Float = 0
             if !sIn.eof {
                 if inHasStems {
-                    inInstL = sIn.instL * inGain; inInstR = sIn.instR * inGain
-                    inVocL = sIn.vocL * inGain; inVocR = sIn.vocR * inGain
+                    inInstL = sIn.instL * frameInGain; inInstR = sIn.instR * frameInGain
+                    inVocL = sIn.vocL * frameInGain; inVocR = sIn.vocR * frameInGain
                 } else {
-                    inInstL = sIn.fullL * inGain; inInstR = sIn.fullR * inGain
+                    inInstL = sIn.fullL * frameInGain; inInstR = sIn.fullR * frameInGain
                 }
             }
 
@@ -596,7 +600,8 @@ public enum LiquidMixTransitionRenderer {
     private static func computeNeuralParameters(curves c: [Float], t: Double) -> MixerFrameParams {
         let n = LiquidMixTrackProfile.steps
         let ch = LiquidMixTrackProfile.channels
-        let pos = min(max(t, 0.0), 1.0) * Double(n - 1)
+        let safeT = t.isFinite ? t : 0.0
+        let pos = min(max(safeT, 0.0), 1.0) * Double(n - 1)
         let i0 = Int(floor(pos))
         let i1 = min(n - 1, i0 + 1)
         let fr = Float(pos - Double(i0))

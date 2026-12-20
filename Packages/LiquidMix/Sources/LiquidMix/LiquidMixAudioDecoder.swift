@@ -54,7 +54,8 @@ public struct LiquidMixAudioWindow: Sendable {
             return nil
         }
 
-        let startFrame = min(max(0, Int(round((reqStart - windowStartSec) * Double(sampleRate)))), frameCount - 1)
+        let safeOffset = (reqStart - windowStartSec).isFinite ? (reqStart - windowStartSec) : 0.0
+        let startFrame = min(max(0, Int(round(safeOffset * Double(sampleRate)))), frameCount - 1)
         let reqFrames = max(1, Int(ceil(maxDurationSeconds * Double(sampleRate))))
         let endFrame = min(frameCount, startFrame + reqFrames)
         guard endFrame > startFrame else { return nil }

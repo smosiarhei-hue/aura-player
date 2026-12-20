@@ -363,7 +363,7 @@ public actor LiquidMixEncoderEngine {
         while bars >= 2 {
             blend = Double(bars * 4) * period
             if !baseline.isBeatMatched {
-                blend = bars >= 8 ? min(max(blend, 15.0), 18.5) : min(max(blend, 9.0), 13.5)
+                blend = bars >= 8 ? min(max(blend, 10.5), 13.5) : min(max(blend, 6.2), 10.0)
             }
             blend = min(blend, 24.5)
             trigger = tCue - preSrc
@@ -804,8 +804,10 @@ public actor LiquidMixEncoderEngine {
                     p *= hasViableAlt ? 0.05 : 0.45
                 } else if rec.count > 1, rec[rec.count - 2] == enumVal {
                     p *= 0.25
+                } else if rec.count > 2, rec[rec.count - 3] == enumVal {
+                    p *= 0.55
                 } else if rec.contains(enumVal) {
-                    p *= 0.65
+                    p *= 0.80
                 }
             }
 
@@ -943,13 +945,11 @@ public actor LiquidMixEncoderEngine {
 
         if hasValidNeuralCrossover(rawCurves) {
             for i in 0..<(steps * channels) {
-                c[i] = min(max(c[i], 0), 1)
-            }
-            if syncedLyricVocInT == nil {
-                return c
+                c[i] = c[i].isFinite ? min(max(c[i], 0), 1) : 0
             }
 
-            var modelSw = min(max(Int(round(min(max(vocSwitchT, 0.08), 0.90) * Double(steps - 1))), 4), steps - 4)
+            let safeVocSwT = vocSwitchT.isFinite ? vocSwitchT : 0.5
+            var modelSw = min(max(Int(round(min(max(safeVocSwT, 0.08), 0.90) * Double(steps - 1))), 4), steps - 4)
             for i in 2..<(steps - 2) {
                 let o = i * channels
                 if c[o + 11] >= c[o + 10] {
@@ -957,15 +957,24 @@ public actor LiquidMixEncoderEngine {
                     break
                 }
             }
-            if !isUsableNeuralCurve(rawCurves) {
-                repairNeuralBassZigZagInPlace(&c, sw: modelSw)
+            if syncedLyricVocInT != nil {
+                if !isUsableNeuralCurve(rawCurves) {
+                    repairNeuralBassZigZagInPlace(&c, sw: modelSw)
+                }
+                modelSw = applyMaxVocalInTarget(&c, currentSw: modelSw, maxVocInT: syncedLyricVocInT, beatMatched: beatMatched, keyClash: keyClash, style: style)
             }
-            modelSw = applyMaxVocalInTarget(&c, currentSw: modelSw, maxVocInT: syncedLyricVocInT, beatMatched: beatMatched, keyClash: keyClash, style: style)
+            if style == .tapeStopDrop || style == .quickDropCut {
+                let dtLock = (incomingDropT?.isFinite == true) ? incomingDropT! : Double(modelSw) / Double(steps - 1)
+                let dropLockStep = min(max(Int(round(dtLock * Double(steps - 1))), 16), 44)
+                alignDropImpactToExactStep(&c, dropStep: dropLockStep, allowDualInstFusion: beatMatched && !keyClash && style == .quickDropCut, isTapeStop: style == .tapeStopDrop, beatMatched: beatMatched)
+            }
             enforceNeuralSafetyInvariants(&c, sw: modelSw)
+            enforceConstantEnergyFloor(&c, sw: modelSw, allowBriefDip: style == .quickDropCut || style == .tapeStopDrop)
             return c
         }
 
-        var sw = min(max(Int(round(min(max(vocSwitchT, 0.05), 0.90) * Double(steps - 1))), 22), 52)
+        let safeSwT = vocSwitchT.isFinite ? vocSwitchT : 0.5
+        var sw = min(max(Int(round(min(max(safeSwT, 0.05), 0.90) * Double(steps - 1))), 22), 52)
         let isReverse = style == .mashupReverseOverBeat || (outVocal < 0.22 && inVocal >= 0.28)
 
         for i in 0..<steps {
@@ -1073,7 +1082,7 @@ public actor LiquidMixEncoderEngine {
                 sw = keyClash
                     ? min(max(Int(round(min(max(vocSwitchT, 0.50), 0.66) * Double(steps - 1))), 32), 42)
                     : min(max(Int(round(min(max(vocSwitchT, 0.54), 0.78) * Double(steps - 1))), 34), 48)
-                let dropStep = incomingDropT.map { min(max(Int(round($0 * Double(steps - 1))), 10), max(12, sw - 14)) }
+                let dropStep = incomingDropT.flatMap { $0.isFinite ? min(max(Int(round($0 * Double(steps - 1))), 10), max(12, sw - 14)) : nil }
                     ?? (style == .mashupVocalOverBeat ? min(max(15, 12), max(14, sw - 16)) : (keyClash ? 13 : 14))
                 let cliffStart = max(3, dropStep - 4)
                 let cliffEnd = max(cliffStart + 2, dropStep - 1)
@@ -1155,8 +1164,107 @@ public actor LiquidMixEncoderEngine {
         }
 
         sw = applyMaxVocalInTarget(&c, currentSw: sw, maxVocInT: syncedLyricVocInT, beatMatched: beatMatched, keyClash: keyClash, style: style)
+        if style == .tapeStopDrop || style == .quickDropCut {
+            let dtFb = (incomingDropT?.isFinite == true) ? incomingDropT! : Double(sw) / Double(steps - 1)
+            let fbDropStep = min(max(Int(round(dtFb * Double(steps - 1))), 16), 44)
+            alignDropImpactToExactStep(&c, dropStep: fbDropStep, allowDualInstFusion: beatMatched && !keyClash && style == .quickDropCut, isTapeStop: style == .tapeStopDrop, beatMatched: beatMatched)
+        }
         enforceSafetyPinsAndPhase3Clean(&c, sw: sw, beatMatched: beatMatched, keyClash: keyClash)
+        enforceConstantEnergyFloor(&c, sw: sw, allowBriefDip: style == .quickDropCut || style == .tapeStopDrop)
         return c
+    }
+
+    private static func alignDropImpactToExactStep(
+        _ c: inout [Float],
+        dropStep rawDropStep: Int,
+        allowDualInstFusion: Bool,
+        isTapeStop: Bool,
+        beatMatched: Bool
+    ) {
+        let dropStep = min(max(rawDropStep, 16), 44)
+        let fuseEnd = min(steps - 5, dropStep + (allowDualInstFusion ? 11 : 6))
+        for i in 0..<steps {
+            let o = i * channels
+            if i <= dropStep - 2 {
+                let tease = cosRamp(i, beatMatched ? 3 : max(3, dropStep - 9), max(5, dropStep - 2))
+                c[o + 0] = max(c[o + 0], 0.86)
+                c[o + 1] = max(c[o + 1], 0.90)
+                c[o + 2] = max(c[o + 2], 0.92)
+                c[o + 3] = beatMatched ? min(c[o + 3], 0.22) : 0
+                if beatMatched {
+                    c[o + 4] = max(c[o + 4], (allowDualInstFusion ? 0.48 : 0.36) * tease)
+                    c[o + 5] = max(c[o + 5], (allowDualInstFusion ? 0.58 : 0.46) * tease)
+                } else {
+                    c[o + 4] = min(c[o + 4], 0.28 * tease)
+                    c[o + 5] = min(c[o + 5], 0.36 * tease)
+                    c[o + 8] = max(c[o + 8], 0.68 * (1 - tease))
+                }
+            } else if i == dropStep - 1 {
+                c[o + 3] = beatMatched ? min(max(c[o + 3], 0.30), 0.52) : min(c[o + 3], 0.14)
+                c[o + 4] = max(c[o + 4], beatMatched ? 0.62 : 0.42)
+                c[o + 5] = max(c[o + 5], beatMatched ? 0.72 : 0.50)
+            } else {
+                let slam = cosRamp(i, dropStep - 1, min(steps - 2, dropStep + 1))
+                let tail = 1 - cosRamp(i, dropStep, fuseEnd)
+                c[o + 3] = max(c[o + 3], 0.88 + 0.12 * slam)
+                c[o + 4] = max(c[o + 4], 0.92 + 0.08 * slam)
+                c[o + 5] = max(c[o + 5], 0.95 + 0.05 * slam)
+                c[o + 8] = min(c[o + 8], 0.12 * (1 - slam))
+                if isTapeStop {
+                    c[o + 0] = min(c[o + 0], i >= dropStep + 1 ? 0.02 : 0.12)
+                    c[o + 1] = min(c[o + 1], i >= dropStep + 1 ? 0.06 : 0.22)
+                    c[o + 2] = min(c[o + 2], i >= dropStep + 1 ? 0.08 : 0.26)
+                } else if allowDualInstFusion {
+                    c[o + 0] = min(c[o + 0], 0.44 * (1 - cosRamp(i, dropStep, min(fuseEnd, dropStep + 7))))
+                    c[o + 1] = min(max(max(c[o + 1], 0.54 * tail), 0), 1)
+                    c[o + 2] = min(max(max(c[o + 2], 0.62 * tail), 0), 1)
+                    c[o + 6] = max(c[o + 6], 0.32)
+                } else {
+                    c[o + 0] = i >= dropStep + 2 ? min(c[o + 0], 0.08) : min(c[o + 0], 0.42 * tail)
+                    c[o + 1] = max(c[o + 1] * (0.35 + 0.65 * tail), 0.72 * tail)
+                    c[o + 2] = max(c[o + 2] * (0.35 + 0.65 * tail), 0.76 * tail)
+                }
+            }
+        }
+    }
+
+    private static func enforceConstantEnergyFloor(_ c: inout [Float], sw: Int, allowBriefDip: Bool) {
+        var bassSw = min(max(sw, 8), steps - 6)
+        for i in 4..<(steps - 4) {
+            let o = i * channels
+            if c[o + 3] >= c[o + 0] {
+                bassSw = i
+                break
+            }
+        }
+        for i in 0..<steps {
+            if allowBriefDip && i == sw - 1 { continue }
+            let o = i * channels
+            let lo = c[o + 0], mo = c[o + 1], ho = c[o + 2]
+            let li = c[o + 3], mi = c[o + 4], hi = c[o + 5]
+            if i < bassSw {
+                if mo * mo + mi * mi < 0.86 {
+                    c[o + 1] = min(max(max(mo, sqrtf(max(0, 0.86 - mi * mi))), 0), 1)
+                }
+                if ho * ho + hi * hi < 0.82 {
+                    c[o + 2] = min(max(max(ho, sqrtf(max(0, 0.82 - hi * hi))), 0), 1)
+                }
+                if i != bassSw - 1 && lo * lo + li * li < 0.78 && li < 0.52 {
+                    c[o + 0] = min(max(max(lo, max(0.84, sqrtf(max(0, 0.78 - li * li)))), 0), 1)
+                }
+            } else {
+                if mo * mo + mi * mi < 0.86 {
+                    c[o + 4] = min(max(max(mi, sqrtf(max(0, 0.86 - mo * mo))), 0), 1)
+                }
+                if ho * ho + hi * hi < 0.82 {
+                    c[o + 5] = min(max(max(hi, sqrtf(max(0, 0.82 - ho * ho))), 0), 1)
+                }
+                if lo * lo + li * li < 0.80 {
+                    c[o + 3] = min(max(max(li, sqrtf(max(0, 0.80 - lo * lo))), 0), 1)
+                }
+            }
+            if c[o + 1] < 0.22 && c[o + 4] < 0.22 { c[o + 4] = max(c[o + 4], 0.88) }
+        }
     }
 
     // MARK: - Helpers
@@ -1455,7 +1563,7 @@ public actor LiquidMixEncoderEngine {
         keyClash: Bool,
         style: LiquidMixTransitionStyle
     ) -> Int {
-        guard let targetT = maxVocInT else { return currentSw }
+        guard let targetT = maxVocInT, targetT.isFinite else { return currentSw }
         let lyrSw = min(max(Int(round(targetT * Double(steps - 1))), 6), steps - 6)
         if lyrSw >= currentSw - 3 { return currentSw }
 
