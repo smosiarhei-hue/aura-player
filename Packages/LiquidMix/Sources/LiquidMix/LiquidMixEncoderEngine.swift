@@ -223,10 +223,16 @@ public actor LiquidMixEncoderEngine {
 
         let gKeyA = LiquidMixBeatTracker.camelotIndex(from: outgoing.camelotKey)
         let gKeyB = LiquidMixBeatTracker.camelotIndex(from: incoming.camelotKey)
-        let effKeyA = (lo.keyProb >= 0.16 && lo.keyProb >= outgoing.keyConfidence * 0.65) || gKeyA < 0 ? lo.keyIndex : gKeyA
-        let effKeyB = (li.keyProb >= 0.16 && li.keyProb >= incoming.keyConfidence * 0.65) || gKeyB < 0 ? li.keyIndex : gKeyB
-        let effConfA = max(outgoing.keyConfidence, lo.keyProb)
-        let effConfB = max(incoming.keyConfidence, li.keyProb)
+        let useLmxA = gKeyA < 0 || (lo.keyProb >= 0.16 && lo.keyProb >= outgoing.keyConfidence * 0.65)
+        let useLmxB = gKeyB < 0 || (li.keyProb >= 0.16 && li.keyProb >= incoming.keyConfidence * 0.65)
+        let effKeyA = useLmxA ? lo.keyIndex : gKeyA
+        let effKeyB = useLmxB ? li.keyIndex : gKeyB
+        let effConfA = (effKeyA == gKeyA && effKeyA == lo.keyIndex)
+            ? max(outgoing.keyConfidence, lo.keyProb)
+            : (useLmxA ? lo.keyProb : outgoing.keyConfidence)
+        let effConfB = (effKeyB == gKeyB && effKeyB == li.keyIndex)
+            ? max(incoming.keyConfidence, li.keyProb)
+            : (useLmxB ? li.keyProb : incoming.keyConfidence)
         let minKeyConf = min(effConfA, effConfB)
         let maxKeyConf = max(effConfA, effConfB)
         let camelotDist = Self.camelotDistance(effKeyA, effKeyB)
@@ -643,14 +649,6 @@ public actor LiquidMixEncoderEngine {
         gaps.sort()
         let med = gaps[gaps.count / 2]
 
-        // Recover integer musical beat positions so missed beats never shift bar/downbeat phase.
-        var musicalBeatIndex = [Int](repeating: 0, count: nb)
-        for i in 1..<nb {
-            let g = Double(beats[i] - beats[i - 1])
-            let step = med > 1.0 ? max(1, Int(round(g / med))) : 1
-            musicalBeatIndex[i] = musicalBeatIndex[i - 1] + step
-        }
-
         var phase = 0
         if !downs.isEmpty {
             var counts = [0, 0, 0, 0]
@@ -664,7 +662,7 @@ public actor LiquidMixEncoderEngine {
                         best = k
                     }
                 }
-                counts[musicalBeatIndex[best] % 4] += 1
+                counts[best % 4] += 1
             }
             for p in 1..<4 where counts[p] > counts[phase] { phase = p }
         }
@@ -699,7 +697,7 @@ public actor LiquidMixEncoderEngine {
 
             rows[o + 144] = mood[f * 2]
             rows[o + 145] = mood[f * 2 + 1]
-            rows[o + 146 + (((musicalBeatIndex[k] - phase) % 4) + 4) % 4] = 1
+            rows[o + 146 + (((k - phase) % 4) + 4) % 4] = 1
             rows[o + 150] = 1
         }
 
@@ -803,11 +801,11 @@ public actor LiquidMixEncoderEngine {
                     let hasViableAlt = (0..<limit).contains { j in
                         j != i && allowed[j] && probs[j] >= 0.015
                     }
-                    p *= hasViableAlt ? 0.45 : 0.70
+                    p *= hasViableAlt ? 0.05 : 0.45
                 } else if rec.count > 1, rec[rec.count - 2] == enumVal {
-                    p *= 0.70
+                    p *= 0.25
                 } else if rec.contains(enumVal) {
-                    p *= 0.88
+                    p *= 0.65
                 }
             }
 
