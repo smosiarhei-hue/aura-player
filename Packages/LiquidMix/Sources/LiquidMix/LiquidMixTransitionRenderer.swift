@@ -218,8 +218,8 @@ public enum LiquidMixTransitionRenderer {
         var tapeBrakeTriggered = false
     var nativeBpmReturnTriggered = false
     var inKickGlueEnv: Float = 0
-    let kickAttackCoeff: Float = expf(-1.0 / (0.008 * Float(sr)))
-    let kickReleaseCoeff: Float = expf(-1.0 / (0.14 * Float(sr)))
+    let kickAttackCoeff: Float = expf(-1.0 / (0.018 * Float(sr)))
+    let kickReleaseCoeff: Float = expf(-1.0 / (0.22 * Float(sr)))
         var phase3RateReleased = false
 
         var gatePhase = 0.0
@@ -501,9 +501,9 @@ public enum LiquidMixTransitionRenderer {
             if outHasStems {
                 let isVocOverBeat = plan.style == .mashupVocalOverBeat || plan.style == .mashupStemBridge
                 let beatRideActive = isVocOverBeat && p.lowIn > 0.22 && p.vocOutGain > 0.18
-                // Gentle kick-keyed micro-sidechain glue so overlapping Vocal A locks into Beat B's rhythm
+                // Very gentle rhythmic glue (max -5%) so overlapping vocals stay steady without tremor
                 let vocBeatDuck: Float = beatRideActive
-                    ? min(max(1.0 - 0.16 * min(max(inKickGlueEnv * 2.4, 0.0), 1.0), 0.82), 1.0)
+                    ? min(max(1.0 - 0.05 * min(max(inKickGlueEnv * 1.8, 0.0), 1.0), 0.95), 1.0)
                     : 1.0
                 outVocL *= busScale * vocBeatDuck
                 outVocR *= busScale * vocBeatDuck
