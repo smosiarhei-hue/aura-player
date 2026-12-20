@@ -7,6 +7,7 @@ struct LyricsView: View {
     let lyrics: Lyrics?
     let isLoading: Bool
     var player: ActivePlayerPresentation = .shared
+    @AppStorage("sonivo_use_coda_player_design") private var useCodaPlayerDesign = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showAddCustomLyrics = false
     @State private var amllFailed = false
@@ -26,6 +27,34 @@ struct LyricsView: View {
                            candidateTitle: lyricsTitle, candidateArtist: lyrics.artist) {
                         // Title mismatch guard during track transition
                         SonivoLoadingState(title: "Загрузка текста…")
+                    } else if useCodaPlayerDesign && lyrics.isSynchronized && !UIAccessibility.isVoiceOverRunning {
+                        ZStack(alignment: .topTrailing) {
+                            CodaAppleMusicLyricsView(
+                                lyrics: lyrics,
+                                currentTime: LyricsPlaybackClock.time(for: player),
+                                isPlaying: player.isPlaying,
+                                bottomPadding: 56,
+                                onSeek: { targetTime in
+                                    Haptics.tap(.light)
+                                    player.seek(to: LyricsPlaybackClock.seekTime(lineStart: targetTime))
+                                }
+                            )
+                            .ignoresSafeArea(edges: .bottom)
+
+                            Button {
+                                Haptics.tap(.light)
+                                showAddCustomLyrics = true
+                            } label: {
+                                Label("Изменить текст", systemImage: "square.and.pencil")
+                                    .font(SN.text(.caption, .semibold))
+                                    .foregroundStyle(.white.opacity(0.88))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(.ultraThinMaterial, in: Capsule())
+                            }
+                            .padding(.top, 10)
+                            .padding(.trailing, 16)
+                        }
                     } else if lyrics.isSynchronized && !UIAccessibility.isVoiceOverRunning && !reduceMotion && !amllFailed {
                         ZStack(alignment: .topTrailing) {
                             AMLLLyricsView(
@@ -69,33 +98,45 @@ struct LyricsView: View {
             }
         }
         .background {
-            GeometryReader { geo in
-                ZStack {
-                    Color(red: 0.047, green: 0.051, blue: 0.071)
-                    RadialGradient(colors: [SN.accent.opacity(0.16), .clear],
-                        center: .trailing, startRadius: 0, endRadius: 550)
-                    if let track = player.displayTrack {
-                        Group {
-                            if let artwork = LibraryStore.memoryCachedArtworkImage(for: track) {
-                                Image(uiImage: artwork)
-                                    .resizable().scaledToFill()
-                            } else if let raw = track.coverURL, let url = URL(string: raw) {
-                                AsyncImage(url: url) { phase in
-                                    if let image = phase.image {
-                                        image.resizable().scaledToFill()
-                                    } else {
-                                        Color.clear
+            if useCodaPlayerDesign {
+                let artwork = player.displayTrack.flatMap { LibraryStore.memoryCachedArtworkImage(for: $0) }
+                let palette = player.displayTrack?.palette ?? []
+                CodaFluidArtworkBackdrop(
+                    artworkImage: artwork,
+                    paletteColors: palette,
+                    isPlaying: player.isPlaying,
+                    energy: player.isPlaying ? Double(min(1, max(0, spectrum.dynamicLevel))) : 0,
+                    darkOverlayOpacity: 0.40
+                )
+            } else {
+                GeometryReader { geo in
+                    ZStack {
+                        Color(red: 0.047, green: 0.051, blue: 0.071)
+                        RadialGradient(colors: [SN.accent.opacity(0.16), .clear],
+                            center: .trailing, startRadius: 0, endRadius: 550)
+                        if let track = player.displayTrack {
+                            Group {
+                                if let artwork = LibraryStore.memoryCachedArtworkImage(for: track) {
+                                    Image(uiImage: artwork)
+                                        .resizable().scaledToFill()
+                                } else if let raw = track.coverURL, let url = URL(string: raw) {
+                                    AsyncImage(url: url) { phase in
+                                        if let image = phase.image {
+                                            image.resizable().scaledToFill()
+                                        } else {
+                                            Color.clear
+                                        }
                                     }
                                 }
                             }
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .clipped().scaleEffect(1.20).blur(radius: 36)
                         }
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .clipped().scaleEffect(1.20).blur(radius: 36)
+                        Color.black.opacity(0.46)
                     }
-                    Color.black.opacity(0.46)
                 }
+                .ignoresSafeArea()
             }
-            .ignoresSafeArea()
         }
         .preferredColorScheme(.dark)
         .task { await player.observeTimeline() }
