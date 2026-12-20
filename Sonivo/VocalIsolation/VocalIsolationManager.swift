@@ -7,7 +7,7 @@ import Observation
 import os
 
 /// Lock-protected state shared between MainActor and CoreAudio render thread.
-private final class VocalIsolationSharedState: @unchecked Sendable {
+nonisolated private final class VocalIsolationSharedState: @unchecked Sendable {
     private let lockPtr: UnsafeMutablePointer<os_unfair_lock>
     private var level: Float = 0.0
     private var processor: any VocalIsolationProcessing = MidSideVocalIsolator()
@@ -55,7 +55,7 @@ private final class VocalIsolationSharedState: @unchecked Sendable {
     }
 }
 
-private let sharedIsolationState = VocalIsolationSharedState()
+nonisolated private let sharedIsolationState = VocalIsolationSharedState()
 
 /// Real-time CoreAudio render notify callback.
 /// Invoked directly on CoreAudio's high-priority audio render thread on every audio buffer slice.
