@@ -415,7 +415,7 @@ public enum LiquidMixModelKind: String, CaseIterable, Sendable {
     public var expectedSHA256: String {
         switch self {
         case .encoder: return "390a9ad18b9f1980bc1ffafb50d4729fe096b95d41e9f650a5a9db29b9b0649d"
-        case .mixer: return "bbc691dfd237e1d28dbb4cfaa44077ae045c9cb334a3cdd352ad066acb9b6fca3"
+        case .mixer: return "bbc691dfd237e1d28dbb4cfaa44077ae045c9cb334a3cdd352ad066ac9b6fca3"
         case .kimVocal2: return "ce74ef3b6a6024ce44211a07be9cf8bc6d87728cc852a68ab34eb8e58cde9c8b"
         case .beatThis: return "7801f9c1adfd5ff193f37ececa3320bf1fda1ddee2bf7de341cea4c25ffd0acd"
         }
