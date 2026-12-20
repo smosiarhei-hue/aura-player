@@ -164,6 +164,7 @@ struct RootView: View {
 
 struct NativeMiniPlayer: View {
     @State private var player = ActivePlayerPresentation()
+    @AppStorage("sonivo_use_coda_player_design") private var useCodaPlayerDesign = true
     @Binding var showPlayer: Bool
     let zoomNamespace: Namespace.ID
     @ScaledMetric(relativeTo: .body) private var controlSide: CGFloat = 44
@@ -183,6 +184,36 @@ struct NativeMiniPlayer: View {
         return track?.artist ?? ""
     }
     var body: some View {
+        Group {
+            if useCodaPlayerDesign {
+                CodaFloatingMiniPlayerBar(
+                    title: track?.title ?? "Не воспроизводится",
+                    subtitle: statusText,
+                    artworkImage: track.flatMap { LibraryStore.cachedArtworkImage(for: $0) },
+                    isPlaying: isPlaying,
+                    isLiked: false,
+                    progressRatio: playbackFraction,
+                    onTapOpen: open,
+                    onTogglePlayPause: togglePlayback,
+                    onNext: nextTrack
+                )
+                .matchedTransitionSource(id: RootView.playerZoomID, in: zoomNamespace)
+            } else {
+                legacyMiniPlayerBody
+            }
+        }
+        .task(id: isWaitingForAudio) {
+            showsWaitingStatus = false
+            guard isWaitingForAudio else { return }
+            do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
+            guard !Task.isCancelled, isWaitingForAudio else { return }
+            showsWaitingStatus = true
+        }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1).contentShape(Rectangle())
+        .simultaneousGesture(DragGesture(minimumDistance: 10).onEnded { if $0.translation.height < -20 { open() } })
+        .task { await player.observeTimeline() }
+    }
+    private var legacyMiniPlayerBody: some View {
         VStack(spacing: 2) {
             HStack(spacing: 8) {
                 Button(action: open) {
@@ -215,17 +246,7 @@ struct NativeMiniPlayer: View {
             ProgressView(value: playbackFraction).progressViewStyle(.linear).tint(SN.ink)
                 .scaleEffect(x: 1, y: 0.55)
         }
-        .task(id: isWaitingForAudio) {
-            showsWaitingStatus = false
-            guard isWaitingForAudio else { return }
-            do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
-            guard !Task.isCancelled, isWaitingForAudio else { return }
-            showsWaitingStatus = true
-        }
         .frame(maxWidth: .infinity).padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 4)
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1).contentShape(Rectangle())
-        .simultaneousGesture(DragGesture(minimumDistance: 10).onEnded { if $0.translation.height < -20 { open() } })
-        .task { await player.observeTimeline() }
     }
     private func open() { Haptics.tap(.light); showPlayer = true }
     private func togglePlayback() { Haptics.tap(.medium); PlaybackAudioSessionCoordinator.shared.activateForPlayback(); player.togglePlay() }

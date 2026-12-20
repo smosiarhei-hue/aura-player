@@ -44,6 +44,7 @@ struct PlayerScreenV2: View {
     @State private var trackWaveRequestID = UUID()
     @State private var videoShotURL: URL?
     @AppStorage("sonivo_videoshot_enabled") private var isVideoShotEnabled = true
+    @AppStorage("sonivo_use_coda_player_design") private var useCodaPlayerDesign = true
     @State private var videoPlayback = VideoShotPlaybackController()
     @Environment(\.colorScheme) private var preferredScheme
     private var videoLooperPlayer: AVQueuePlayer? { videoPlayback.player }
@@ -122,7 +123,7 @@ struct PlayerScreenV2: View {
     }
 
     private var playerUsesDarkInk: Bool {
-        !showLyricsMode && !isFullScreenVideoShot && resolvedArtworkPaletteTrackID == track?.id
+        !useCodaPlayerDesign && !showLyricsMode && !isFullScreenVideoShot && resolvedArtworkPaletteTrackID == track?.id
             && dominantArtworkPrefersDarkInk
     }
 
@@ -170,6 +171,18 @@ struct PlayerScreenV2: View {
                         .frame(width: totalWidth, height: totalHeight)
                         .opacity(isFullScreenVideoShot ? 1 : (showLyricsMode ? 0.28 : 1))
                         .clipped()
+
+                    if useCodaPlayerDesign && !isFullScreenVideoShot {
+                        CodaFluidArtworkBackdrop(
+                            artworkImage: track.flatMap { artworkImage(for: $0) } ?? currentArtworkImage,
+                            paletteColors: coverBloomTones,
+                            isPlaying: player.isPlaying,
+                            energy: Double(fullSpectrumEnergy),
+                            darkOverlayOpacity: showLyricsMode ? 0.42 : 0.24
+                        )
+                        .frame(width: totalWidth, height: totalHeight)
+                        .transition(.opacity)
+                    }
 
                     if showLyricsMode && !isFullScreenVideoShot, let track {
                         Group {
@@ -227,8 +240,13 @@ struct PlayerScreenV2: View {
                                     Color.clear
                                         .frame(height: coverTopClearance)
                                         .accessibilityHidden(true)
-                                    artworkStage(width: totalWidth, height: standardArtworkStageHeight)
-                                        .frame(width: totalWidth, height: standardArtworkStageHeight)
+                                    if useCodaPlayerDesign {
+                                        codaArtworkStage(width: totalWidth, height: standardArtworkStageHeight)
+                                            .frame(width: totalWidth, height: standardArtworkStageHeight)
+                                    } else {
+                                        artworkStage(width: totalWidth, height: standardArtworkStageHeight)
+                                            .frame(width: totalWidth, height: standardArtworkStageHeight)
+                                    }
                                     // Nudge the control panel slightly below the cover dissolve.
                                     Spacer(minLength: 14)
                                     lowerDeck(safeAreaBottom: safeBottom, coverWidth: totalWidth)
@@ -504,9 +522,10 @@ struct PlayerScreenV2: View {
             } label: {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(.white.opacity(useCodaPlayerDesign ? 0.78 : 0.85))
                     .frame(width: 44, height: 44)
-                    .background(Color.white.opacity(0.12), in: Circle())
+                    .background(Color.white.opacity(useCodaPlayerDesign ? 0 : 0.12), in: Circle())
+                    .contentShape(Rectangle())
             }
             .buttonStyle(TactileButtonStyle(scale: 0.90))
             .accessibilityLabel("Свернуть плеер")
@@ -514,8 +533,8 @@ struct PlayerScreenV2: View {
             Spacer()
 
             Capsule()
-                .fill(Color.white.opacity(0.35))
-                .frame(width: 36, height: 5)
+                .fill(Color.white.opacity(useCodaPlayerDesign ? 0.42 : 0.35))
+                .frame(width: useCodaPlayerDesign ? 40 : 36, height: 5)
 
             Spacer()
 
@@ -527,16 +546,24 @@ struct PlayerScreenV2: View {
 
     private var compactLyricsMetadata: some View {
         let current = track
-        return HStack(spacing: 16) {
+        let thumbSize: CGFloat = useCodaPlayerDesign ? 72 : 56
+        let thumbRadius: CGFloat = useCodaPlayerDesign ? 12 : 16
+        return HStack(spacing: useCodaPlayerDesign ? 12 : 16) {
             artwork
-                .frame(width: 56, height: 56)
+                .frame(width: thumbSize, height: thumbSize)
                 .matchedGeometryEffect(
                     id: LyricsPresentationMotion.coverMorphID,
                     in: nowPlayingCoverSpace,
                     properties: .frame,
                     isSource: showLyricsMode
                 )
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: thumbRadius, style: .continuous))
+                .overlay {
+                    if useCodaPlayerDesign {
+                        RoundedRectangle(cornerRadius: thumbRadius, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
+                    }
+                }
                 .shadow(color: .black.opacity(0.30), radius: 12, y: 6)
 
             Button(action: openArtist) {
@@ -594,14 +621,24 @@ struct PlayerScreenV2: View {
                 .frame(minHeight: 44)
             }
             PlayerTimelineSection(player: player) { centerStatusLabel }
+                .modifier(CodaStaggeredControlLayer(collapsed: !lyricsControlsVisible, offset: 180, showDelay: 0.025, hideDelay: 0.075))
             transportControls(coverWidth: coverWidth)
-            HStack(spacing: 16) {
-                closeLyricsButton
-                Spacer(minLength: 0)
-                AirPlayButtonView()
-                    .frame(width: tapSide, height: tapSide).glassCircle()
-                GlassIconButton(systemImage: "list.bullet", tint: SN.inkMuted, accessibilityLabel: "Очередь") {
-                    openModal(.queue)
+                .modifier(CodaStaggeredControlLayer(collapsed: !lyricsControlsVisible, offset: 165, showDelay: 0.05, hideDelay: 0.05))
+            if useCodaPlayerDesign {
+                FluidVolumeSlider()
+                    .accessibilityElement(children: .contain)
+                    .modifier(CodaStaggeredControlLayer(collapsed: !lyricsControlsVisible, offset: 148, showDelay: 0.075, hideDelay: 0.025))
+                codaUtilityBar
+                    .modifier(CodaStaggeredControlLayer(collapsed: !lyricsControlsVisible, offset: 128, showDelay: 0.10, hideDelay: 0))
+            } else {
+                HStack(spacing: 16) {
+                    closeLyricsButton
+                    Spacer(minLength: 0)
+                    AirPlayButtonView()
+                        .frame(width: tapSide, height: tapSide).glassCircle()
+                    GlassIconButton(systemImage: "list.bullet", tint: SN.inkMuted, accessibilityLabel: "Очередь") {
+                        openModal(.queue)
+                    }
                 }
             }
         }
@@ -621,6 +658,41 @@ struct PlayerScreenV2: View {
             )
             .ignoresSafeArea(edges: .bottom)
         }
+    }
+
+    /// Coda-style centered rounded-square artwork with play/pause spring motion
+    /// (0.74x paused shrink, 1.055x play bounce pop, adaptive shadow depth).
+    private func codaArtworkStage(width: CGFloat, height: CGFloat) -> some View {
+        let horizontalInset: CGFloat = width < 600 ? 24 : min(72, width * 0.06)
+        let maxSide = max(0, min(width - horizontalInset * 2, height - 16))
+        let image = track.flatMap { artworkImage(for: $0) } ?? currentArtworkImage
+
+        return ZStack {
+            CodaPortraitArtworkView(
+                image: image,
+                isArtworkPage: true,
+                isPlaying: player.isPlaying,
+                cornerRadius: 12
+            )
+            .matchedGeometryEffect(
+                id: LyricsPresentationMotion.coverMorphID,
+                in: nowPlayingCoverSpace,
+                properties: .frame,
+                isSource: !showLyricsMode
+            )
+            .frame(width: maxSide, height: maxSide)
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .onTapGesture {
+                Haptics.tap(.light)
+                withAnimation(LyricsPresentationMotion.animation(reduceMotion: reduceMotion)) {
+                    showLyricsMode.toggle()
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(track.map { "Обложка: \($0.title). Нажмите для текста песни" } ?? "Обложка")
+            .accessibilityAddTraits(.isButton)
+        }
+        .frame(width: width, height: height, alignment: .center)
     }
 
     private func artworkStage(width: CGFloat, height: CGFloat) -> some View {
@@ -928,7 +1000,24 @@ struct PlayerScreenV2: View {
                 .contentShape(Rectangle())
                 .onTapGesture { revealLyricsControls() }
             } else if let lyrics, !lyrics.lines.isEmpty {
-                if lyrics.isSynchronized && !lyricsVoiceOver && !reduceMotion && !amllFailed {
+                if useCodaPlayerDesign && lyrics.isSynchronized && !lyricsVoiceOver {
+                    CodaAppleMusicLyricsView(
+                        lyrics: lyrics,
+                        currentTime: player.progress,
+                        isPlaying: player.isPlaying,
+                        bottomPadding: lyricsControlsVisible ? 24 : 72,
+                        onSeek: { targetTime in
+                            Haptics.tap(.light)
+                            player.seek(to: targetTime)
+                        },
+                        onTapEmpty: { revealLyricsControls() },
+                        onUserScroll: {
+                            lyricsControlsHideTask?.cancel()
+                            scheduleLyricsControlsHide()
+                        }
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if lyrics.isSynchronized && !lyricsVoiceOver && !reduceMotion && !amllFailed {
                     AMLLLyricsView(
                         lyrics: lyrics,
                         player: player,
@@ -1194,7 +1283,8 @@ struct PlayerScreenV2: View {
     }
 
     private func lowerDeck(safeAreaBottom: CGFloat, coverWidth: CGFloat) -> some View {
-        VStack(spacing: 0) {
+        let deckInset: CGFloat = useCodaPlayerDesign ? (coverWidth < 600 ? 24 : min(72, coverWidth * 0.06)) : 28
+        return VStack(spacing: 0) {
             // Cover dissolve already pins this cluster low on the first screen.
             VStack(spacing: 8) {
                 metadataRow(coverWidth: coverWidth)
@@ -1202,9 +1292,13 @@ struct PlayerScreenV2: View {
                 transportControls(coverWidth: coverWidth)
                 FluidVolumeSlider()
                     .accessibilityElement(children: .contain)
-                primaryUtilityRow
+                if useCodaPlayerDesign {
+                    codaUtilityBar
+                } else {
+                    primaryUtilityRow
+                }
             }
-            .padding(.horizontal, 28)
+            .padding(.horizontal, deckInset)
             .padding(.top, 0)
             .padding(.bottom, 4)
 
@@ -1279,6 +1373,91 @@ struct PlayerScreenV2: View {
     }
 
     /// First-screen footer: lyrics · AirPlay · queue · sleep · EQ.
+    /// Coda-matched utility bar: device picker leading, rounded-rect pill panel toggles trailing.
+    private var codaUtilityBar: some View {
+        HStack(spacing: 0) {
+            AirPlayButtonView(tintColor: UIColor.white.withAlphaComponent(0.70))
+                .frame(width: tapSide, height: tapSide)
+                .accessibilityLabel("Устройство воспроизведения")
+
+            Spacer(minLength: 12)
+
+            HStack(spacing: 4) {
+                codaPanelButton(
+                    icon: "moon.zzz",
+                    selectedIcon: "moon.zzz.fill",
+                    label: (player.sleepTimerRemaining ?? 0) > 0 ? "Таймер сна активен: \(player.sleepTimerFormatted ?? "")" : "Таймер сна",
+                    selected: (player.sleepTimerRemaining ?? 0) > 0,
+                    tint: (player.sleepTimerRemaining ?? 0) > 0 ? .orange : nil
+                ) {
+                    Haptics.tap(.light)
+                    openModal(.sleepTimer)
+                }
+
+                codaPanelButton(
+                    icon: "slider.vertical.3",
+                    selectedIcon: "slider.vertical.3",
+                    label: "Эквалайзер",
+                    selected: player.eqEnabled,
+                    tint: player.eqEnabled ? SN.accent : nil
+                ) {
+                    Haptics.tap(.light)
+                    openModal(.equalizer)
+                }
+
+                codaPanelButton(
+                    icon: "list.bullet",
+                    selectedIcon: "list.bullet",
+                    label: "Очередь",
+                    selected: activeModal == .queue
+                ) {
+                    Haptics.tap(.light)
+                    openModal(.queue)
+                }
+
+                codaPanelButton(
+                    icon: "quote.bubble",
+                    selectedIcon: "quote.bubble.fill",
+                    label: "Текст песни",
+                    selected: showLyricsMode
+                ) {
+                    Haptics.tap(.light)
+                    withAnimation(LyricsPresentationMotion.animation(reduceMotion: reduceMotion)) {
+                        showLyricsMode.toggle()
+                    }
+                }
+                .disabled(track == nil)
+            }
+        }
+        .frame(height: 44)
+    }
+
+    private func codaPanelButton(
+        icon: String,
+        selectedIcon: String,
+        label: String,
+        selected: Bool,
+        tint: Color? = nil,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: selected ? selectedIcon : icon)
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(tint ?? Color.white.opacity(selected ? 1.0 : 0.65))
+                .frame(width: 44, height: 44)
+                .background {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.white.opacity(selected ? 0.16 : 0))
+                        .padding(3)
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(TactileButtonStyle(scale: 0.92))
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: selected)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+
     private var primaryUtilityRow: some View {
         HStack(spacing: 0) {
             Button {
