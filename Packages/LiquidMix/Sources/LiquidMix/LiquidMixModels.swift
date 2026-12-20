@@ -51,7 +51,7 @@ public enum LiquidMixCurveSource: String, Codable, Sendable {
     case crossfadeFallback = "safe_crossfade"
 }
 
-// MARK: - LiquidMixNet v3 Encoder Profile (64-step beat-synchronous sequences)
+// MARK: - LiquidMixNet v4 Encoder Profile (64-step beat-synchronous sequences)
 
 public struct LiquidMixTrackProfile: Sendable {
     public static let steps = 64
@@ -221,7 +221,7 @@ public struct LiquidMixAnalysisResult: Sendable {
         firstAudibleSeconds: Double = 0.0,
         contentEndSeconds: Double = 0.0,
         firstVocalSeconds: Double = -1.0,
-        analyzerBackend: String = "liquidmix_v3",
+        analyzerBackend: String = "liquidmix_v4",
         repeatingVocalOutroSeconds: Double = 0.0,
         camelotKey: String? = nil,
         keyConfidence: Double = 0.0,
@@ -398,8 +398,8 @@ public struct LiquidMixRenderResult: Sendable {
 // MARK: - Model Store & Telemetry Status
 
 public enum LiquidMixModelKind: String, CaseIterable, Sendable {
-    case encoder = "liquidmixnet_v3.onnx"
-    case mixer = "liquidmixnet_v3_mixer.onnx"
+    case encoder = "liquidmixnet_v4.onnx"
+    case mixer = "liquidmixnet_v4_mixer.onnx"
     case kimVocal2 = "Kim_Vocal_2.onnx"
     case beatThis = "beat_this_final0_q8.onnx"
 
@@ -414,21 +414,21 @@ public enum LiquidMixModelKind: String, CaseIterable, Sendable {
 
     public var expectedSHA256: String {
         switch self {
-        case .encoder: return "0b1a1f9520a31fe0145ecafea0a21254cfd669431ee6c029b4da6dffc10a2364"
-        case .mixer: return "0e6f53ef0b4284ae6e46384188d9488774ede29acc001c7324f8e0c6c9465c77"
+        case .encoder: return "390a9ad18b9f1980bc1ffafb50d4729fe096b95d41e9f650a5a9db29b9b0649d"
+        case .mixer: return "bbc691dfd237e1d28dbb4cfaa44077ae045c9cb334a3cdd352ad066acb9b6fca3"
         case .kimVocal2: return "ce74ef3b6a6024ce44211a07be9cf8bc6d87728cc852a68ab34eb8e58cde9c8b"
         case .beatThis: return "7801f9c1adfd5ff193f37ececa3320bf1fda1ddee2bf7de341cea4c25ffd0acd"
         }
     }
 
     public var releaseURL: URL {
-        URL(string: "https://github.com/smosiarhei-hue/aura-player/releases/download/liquidmix-models-v3/\(rawValue)")!
+        URL(string: "https://github.com/smosiarhei-hue/aura-player/releases/download/liquidmix-models-v4/\(rawValue)")!
     }
 
     public var displayTitle: String {
         switch self {
-        case .encoder: return "LiquidMixNet v3 Encoder"
-        case .mixer: return "LiquidMixNet v3 Mixer (2–16 тактов)"
+        case .encoder: return "LiquidMixNet v4 Encoder"
+        case .mixer: return "LiquidMixNet v4 Mixer (2–16 тактов)"
         case .kimVocal2: return "Kim Vocal 2 MDX-Net"
         case .beatThis: return "Beat This! Int8 Beat Tracker"
         }

@@ -195,7 +195,7 @@ final class AccelerateRealFFT {
     }
 }
 
-// MARK: - LiquidMixNet v3 & Beat This! Spectrogram Front Ends
+// MARK: - LiquidMixNet v4 & Beat This! Spectrogram Front Ends
 
 public enum LiquidMixFeatures {
     public static let sampleRate = 22050

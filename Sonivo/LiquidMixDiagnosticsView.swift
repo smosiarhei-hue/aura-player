@@ -68,7 +68,7 @@ struct LiquidMixDiagnosticsView: View {
                 Section("Последний переход") {
                     LabeledContent("Стиль", value: t.style.displayName)
                     LabeledContent("Окно микса", value: "\(t.phraseBars) такт.")
-                    LabeledContent("Источник кривых", value: t.source == .neural16Bar ? "LiquidMixNet v3 (16 каналов)" : "Базовый планировщик")
+                    LabeledContent("Источник кривых", value: t.source == .neural16Bar ? "LiquidMixNet v4 (16 каналов)" : "Базовый планировщик")
                     LabeledContent("Kim Vocal 2 MDX-Net", value: t.usedKimVocalStems ? "Использован" : "Выключен / ожидание модели")
                     if t.outgoingBpm > 0 || t.incomingBpm > 0 {
                         LabeledContent("BPM A → B", value: String(format: "%.1f → %.1f", t.outgoingBpm, t.incomingBpm))

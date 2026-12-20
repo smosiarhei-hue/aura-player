@@ -17,7 +17,7 @@ public enum LiquidMixAnalyzer {
         preHoldWallSec <= 0.0 ? 0.0 : preHoldWallSec * (1.0 + 0.54 * (Double(outTempoRatio) - 1.0))
     }
 
-    // MARK: - Track Tail / Head Analysis (LiquidMixNet v3 + BeatThis! + Goertzel Key)
+    // MARK: - Track Tail / Head Analysis (LiquidMixNet v4 + BeatThis! + Goertzel Key)
 
     public static func analyzeOutgoingTail(
         monoSamples: [Float],
@@ -111,13 +111,13 @@ public enum LiquidMixAnalyzer {
             suggestedOutroStartSeconds: max(0.0, suggestedOutro),
             suggestedEntrySeconds: 0.0,
             usedFallback: (profile == nil && beatGrid == nil),
-            reason: profile != nil ? "liquidmix_v3_encoder" : (beatGrid != nil ? "beat_this_dsp" : "energy_fallback"),
+            reason: profile != nil ? "liquidmix_v4_encoder" : (beatGrid != nil ? "beat_this_dsp" : "energy_fallback"),
             beats: beats,
             downbeats: downbeats,
             firstAudibleSeconds: 0.0,
             contentEndSeconds: contentEnd,
             firstVocalSeconds: -1.0,
-            analyzerBackend: profile != nil ? "liquidmix_v3" : "beat_this",
+            analyzerBackend: profile != nil ? "liquidmix_v4" : "beat_this",
             repeatingVocalOutroSeconds: 0.0,
             camelotKey: effKey,
             keyConfidence: effKeyConf,
@@ -216,13 +216,13 @@ public enum LiquidMixAnalyzer {
             suggestedOutroStartSeconds: 0.0,
             suggestedEntrySeconds: suggestedEntry,
             usedFallback: (profile == nil && beatGrid == nil),
-            reason: profile != nil ? "liquidmix_v3_encoder" : (beatGrid != nil ? "beat_this_dsp" : "energy_fallback"),
+            reason: profile != nil ? "liquidmix_v4_encoder" : (beatGrid != nil ? "beat_this_dsp" : "energy_fallback"),
             beats: beats,
             downbeats: downbeats,
             firstAudibleSeconds: firstAudible,
             contentEndSeconds: totalDurationSeconds,
             firstVocalSeconds: firstVocalSec,
-            analyzerBackend: profile != nil ? "liquidmix_v3" : "beat_this",
+            analyzerBackend: profile != nil ? "liquidmix_v4" : "beat_this",
             repeatingVocalOutroSeconds: 0.0,
             camelotKey: effKey,
             keyConfidence: effKeyConf,

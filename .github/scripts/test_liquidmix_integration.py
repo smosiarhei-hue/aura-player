@@ -30,13 +30,15 @@ class LiquidMixIntegrationTests(unittest.TestCase):
         models_spec = (PKG / "Sources" / "LiquidMix" / "LiquidMixModels.swift").read_text(encoding="utf-8")
         store = (PKG / "Sources" / "LiquidMix" / "LiquidMixModelStore.swift").read_text(encoding="utf-8")
         for model in (
-            "liquidmixnet_v3.onnx",
-            "liquidmixnet_v3_mixer.onnx",
+            "liquidmixnet_v4.onnx",
+            "liquidmixnet_v4_mixer.onnx",
             "Kim_Vocal_2.onnx",
             "beat_this_final0_q8.onnx",
         ):
             self.assertIn(model, models_spec)
-        self.assertIn("liquidmix-models-v3", models_spec)
+        self.assertIn("liquidmix-models-v4", models_spec)
+        self.assertNotIn("liquidmixnet_v3", models_spec)
+        self.assertNotIn("liquidmix-models-v3", models_spec)
         self.assertIn("SHA256", store)
         self.assertIn("600", store)
         self.assertNotIn("vocals_umxhq_int8", models_spec + store)

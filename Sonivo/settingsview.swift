@@ -282,7 +282,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Переходы между треками")
                 } footer: {
-                    Text("Gapless — без пауз. Кроссфейд — по слайдеру. AutoMix — нейросведение LiquidMixNet v3: сама подбирает длину фразы (2–16 тактов), 11 стилей, Kim Vocal 2 для вокала и 16-канальный DSP-микшер. При первом включении загружает модели ONNX (~316 МБ).")
+                    Text("Gapless — без пауз. Кроссфейд — по слайдеру. AutoMix — нейросведение LiquidMixNet v4: сама подбирает длину фразы (2–16 тактов), 11 стилей, Kim Vocal 2 для вокала и 16-канальный DSP-микшер. При первом включении загружает модели ONNX (~316 МБ).")
                 }
 
                 Section {
@@ -347,7 +347,7 @@ struct SettingsView: View {
     private func automixStatusRow(for snap: LiquidMixStoreSnapshot) -> some View {
         switch snap.state {
         case .ready:
-            Label("4 модели ONNX готовы (LiquidMixNet v3 + Kim Vocal 2)", systemImage: "checkmark.seal.fill")
+            Label("4 модели ONNX готовы (LiquidMixNet v4 + Kim Vocal 2)", systemImage: "checkmark.seal.fill")
                 .font(.caption)
                 .foregroundStyle(.green)
         case .downloading(let currentModel, let completed, let total, let frac):

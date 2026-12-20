@@ -38,7 +38,7 @@ enum TransitionMode: String, CaseIterable, Codable, Identifiable, Sendable {
         case .crossfade:
             return "Классическое плавное наложение звука по фиксированному времени."
         case .automix:
-            return "ИИ-сведение LiquidMixNet v3 (автовыбор 2–16 тактов) + стемы Kim Vocal 2 + бит-грид Beat This!."
+            return "ИИ-сведение LiquidMixNet v4 (автовыбор 2–16 тактов) + стемы Kim Vocal 2 + бит-грид Beat This!."
         case .off:
             return "Стандартное раздельное воспроизведение треков."
         }

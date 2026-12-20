@@ -31,6 +31,26 @@ public actor LiquidMixModelStore {
         let fm = FileManager.default
         try? fm.createDirectory(at: Self.appSupportModelsDirectory, withIntermediateDirectories: true)
         try? fm.createDirectory(at: Self.filesDropInDirectory, withIntermediateDirectories: true)
+        cleanupLegacyV3Models()
+    }
+
+    /// Removes obsolete v3 model weights from device cache so only v4 runs cleanly without conflicts.
+    private func cleanupLegacyV3Models() {
+        let fm = FileManager.default
+        let legacyNames = [
+            "liquidmixnet_v3.onnx",
+            "liquidmixnet_v3_mixer.onnx",
+            "liquidmixnet_v3.onnx.download",
+            "liquidmixnet_v3_mixer.onnx.download"
+        ]
+        for dir in [Self.appSupportModelsDirectory, Self.filesDropInDirectory, Self.legacyDropInDirectory] {
+            for name in legacyNames {
+                let candidate = dir.appendingPathComponent(name)
+                if fm.fileExists(atPath: candidate.path) {
+                    try? fm.removeItem(at: candidate)
+                }
+            }
+        }
     }
 
     /// Resolves local URL for a given model: prioritizes Files-app user drop-in, then verified App Support cache.
@@ -93,7 +113,7 @@ public actor LiquidMixModelStore {
         )
     }
 
-    /// Downloads any missing models from GitHub Release `liquidmix-models-v3` with SHA-256 verification.
+    /// Downloads any missing models from GitHub Release `liquidmix-models-v4` with SHA-256 verification.
     @discardableResult
     public func ensureModelsDownloaded(forceRetry: Bool = false) async -> LiquidMixStoreSnapshot {
         if let active = activeDownloadTask {
