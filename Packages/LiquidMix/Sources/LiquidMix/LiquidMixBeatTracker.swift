@@ -26,11 +26,12 @@ public actor LiquidMixBeatTracker {
     public init() {}
 
     public func unloadSession() async {
-        if let beatSession {
-            await beatSession.close()
-        }
+        let old = beatSession
         beatSession = nil
         loadedPath = nil
+        if let old {
+            await old.close()
+        }
     }
 
     public func trackBeats(

@@ -76,16 +76,22 @@ public enum LiquidMixAnalyzer {
         let beatConf: Double
         let beats: [Double]
         let downbeats: [Double]
-        if let beatGrid, beatGrid.bpm > 0 {
+        let hasNeuralBeatGrid = (profile?.bpm ?? 0) > 0 && !(profile?.beatTimes.isEmpty ?? true)
+        if hasNeuralBeatGrid, let profile {
+            estBpm = normalizeDjBpm(profile.bpm)
+            beatConf = beatGrid.map { bg in
+                let gap = min(abs(1.0 - estBpm / max(1.0, bg.bpm)),
+                              min(abs(1.0 - estBpm / max(1.0, bg.bpm * 2.0)),
+                                  abs(1.0 - estBpm / max(1.0, bg.bpm * 0.5))))
+                return gap <= 0.06 ? max(0.76, bg.confidence) : 0.72
+            } ?? 0.72
+            beats = profile.beatTimes
+            downbeats = profile.downbeatTimes
+        } else if let beatGrid, beatGrid.bpm > 0 {
             estBpm = normalizeDjBpm(beatGrid.bpm)
             beatConf = beatGrid.confidence
             beats = beatGrid.beats
             downbeats = beatGrid.downbeats
-        } else if let profile, profile.bpm > 0 {
-            estBpm = normalizeDjBpm(profile.bpm)
-            beatConf = 0.62
-            beats = profile.beatTimes
-            downbeats = profile.downbeatTimes
         } else {
             estBpm = 0
             beatConf = 0
@@ -108,13 +114,13 @@ public enum LiquidMixAnalyzer {
             suggestedOutroStartSeconds: max(0.0, suggestedOutro),
             suggestedEntrySeconds: 0.0,
             usedFallback: (profile == nil && beatGrid == nil),
-            reason: profile != nil ? "liquidmix_v4_encoder" : (beatGrid != nil ? "beat_this_dsp" : "energy_fallback"),
+            reason: profile != nil ? "liquidmix_v4_encoder" : (beatGrid != nil ? "beat_grid_fallback" : "energy_fallback"),
             beats: beats,
             downbeats: downbeats,
             firstAudibleSeconds: 0.0,
             contentEndSeconds: contentEnd,
             firstVocalSeconds: -1.0,
-            analyzerBackend: profile != nil ? "liquidmix_v4" : "beat_this",
+            analyzerBackend: profile != nil ? "liquidmix_v4" : (beatGrid != nil ? "beat_this_or_dsp" : "energy"),
             repeatingVocalOutroSeconds: 0.0,
             camelotKey: effKey,
             keyConfidence: effKeyConf,
@@ -178,16 +184,22 @@ public enum LiquidMixAnalyzer {
         let beatConf: Double
         let beats: [Double]
         let downbeats: [Double]
-        if let beatGrid, beatGrid.bpm > 0 {
+        let hasNeuralBeatGrid = (profile?.bpm ?? 0) > 0 && !(profile?.beatTimes.isEmpty ?? true)
+        if hasNeuralBeatGrid, let profile {
+            estBpm = normalizeDjBpm(profile.bpm)
+            beatConf = beatGrid.map { bg in
+                let gap = min(abs(1.0 - estBpm / max(1.0, bg.bpm)),
+                              min(abs(1.0 - estBpm / max(1.0, bg.bpm * 2.0)),
+                                  abs(1.0 - estBpm / max(1.0, bg.bpm * 0.5))))
+                return gap <= 0.06 ? max(0.76, bg.confidence) : 0.72
+            } ?? 0.72
+            beats = profile.beatTimes
+            downbeats = profile.downbeatTimes
+        } else if let beatGrid, beatGrid.bpm > 0 {
             estBpm = normalizeDjBpm(beatGrid.bpm)
             beatConf = beatGrid.confidence
             beats = beatGrid.beats
             downbeats = beatGrid.downbeats
-        } else if let profile, profile.bpm > 0 {
-            estBpm = normalizeDjBpm(profile.bpm)
-            beatConf = 0.62
-            beats = profile.beatTimes
-            downbeats = profile.downbeatTimes
         } else {
             estBpm = 0
             beatConf = 0
@@ -210,13 +222,13 @@ public enum LiquidMixAnalyzer {
             suggestedOutroStartSeconds: 0.0,
             suggestedEntrySeconds: suggestedEntry,
             usedFallback: (profile == nil && beatGrid == nil),
-            reason: profile != nil ? "liquidmix_v4_encoder" : (beatGrid != nil ? "beat_this_dsp" : "energy_fallback"),
+            reason: profile != nil ? "liquidmix_v4_encoder" : (beatGrid != nil ? "beat_grid_fallback" : "energy_fallback"),
             beats: beats,
             downbeats: downbeats,
             firstAudibleSeconds: firstAudible,
             contentEndSeconds: totalDurationSeconds,
             firstVocalSeconds: firstVocalSec,
-            analyzerBackend: profile != nil ? "liquidmix_v4" : "beat_this",
+            analyzerBackend: profile != nil ? "liquidmix_v4" : (beatGrid != nil ? "beat_this_or_dsp" : "energy"),
             repeatingVocalOutroSeconds: 0.0,
             camelotKey: effKey,
             keyConfidence: effKeyConf,

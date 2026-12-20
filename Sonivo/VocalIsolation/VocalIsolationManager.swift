@@ -4,10 +4,58 @@
 @preconcurrency import AVFoundation
 import Foundation
 import Observation
+import os
 
-/// Thread-safe state accessible from audio render threads
-nonisolated(unsafe) private var sharedIsolationLevel: Float = 0.0
-nonisolated(unsafe) private var sharedProcessor: any VocalIsolationProcessing = MidSideVocalIsolator()
+/// Lock-protected state shared between MainActor and CoreAudio render thread.
+private final class VocalIsolationSharedState: @unchecked Sendable {
+    private let lockPtr: UnsafeMutablePointer<os_unfair_lock>
+    private var level: Float = 0.0
+    private var processor: any VocalIsolationProcessing = MidSideVocalIsolator()
+
+    init() {
+        lockPtr = UnsafeMutablePointer<os_unfair_lock>.allocate(capacity: 1)
+        lockPtr.initialize(to: os_unfair_lock())
+    }
+
+    deinit {
+        lockPtr.deinitialize(count: 1)
+        lockPtr.deallocate()
+    }
+
+    func setLevel(_ newLevel: Float) {
+        os_unfair_lock_lock(lockPtr)
+        level = newLevel
+        os_unfair_lock_unlock(lockPtr)
+    }
+
+    func setProcessor(_ newProcessor: any VocalIsolationProcessing) {
+        os_unfair_lock_lock(lockPtr)
+        processor = newProcessor
+        os_unfair_lock_unlock(lockPtr)
+    }
+
+    func tryProcess(left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>, frameCount: Int) {
+        guard os_unfair_lock_trylock(lockPtr) else { return }
+        let lvl = level
+        let proc = processor
+        if abs(lvl) > 0.001 {
+            proc.process(leftChannel: left, rightChannel: right, frameCount: frameCount, isolationLevel: lvl)
+        }
+        os_unfair_lock_unlock(lockPtr)
+    }
+
+    func tryProcessInterleaved(samples: UnsafeMutablePointer<Float>, frameCount: Int) {
+        guard os_unfair_lock_trylock(lockPtr) else { return }
+        let lvl = level
+        let proc = processor
+        if abs(lvl) > 0.001 {
+            proc.processInterleaved(samples: samples, frameCount: frameCount, isolationLevel: lvl)
+        }
+        os_unfair_lock_unlock(lockPtr)
+    }
+}
+
+private let sharedIsolationState = VocalIsolationSharedState()
 
 /// Real-time CoreAudio render notify callback.
 /// Invoked directly on CoreAudio's high-priority audio render thread on every audio buffer slice.
@@ -65,7 +113,7 @@ final class VocalIsolationManager {
 
     func setProcessor(_ newProcessor: any VocalIsolationProcessing) {
         self.processor = newProcessor
-        sharedProcessor = newProcessor
+        sharedIsolationState.setProcessor(newProcessor)
     }
 
     /// Attaches the real-time DSP callback to any AVAudioUnit in an audio graph
@@ -78,48 +126,31 @@ final class VocalIsolationManager {
 
     /// Fast audio processing callback callable from CoreAudio real-time tap or render thread
     nonisolated static func processBuffer(_ buffer: AVAudioPCMBuffer) {
-        let level = sharedIsolationLevel
-        guard abs(level) > 0.001 else { return }
         guard let left = buffer.floatChannelData?[0],
               let right = (buffer.format.channelCount > 1 ? buffer.floatChannelData?[1] : buffer.floatChannelData?[0]) else {
             return
         }
-        sharedProcessor.process(
-            leftChannel: left,
-            rightChannel: right,
-            frameCount: Int(buffer.frameLength),
-            isolationLevel: level
-        )
+        sharedIsolationState.tryProcess(left: left, right: right, frameCount: Int(buffer.frameLength))
     }
 
     /// In-place processing of CoreAudio AudioBufferList on post-render notification
     nonisolated static func processAudioBufferList(ioData: UnsafeMutablePointer<AudioBufferList>, frameCount: Int) {
-        let level = sharedIsolationLevel
-        guard abs(level) > 0.001, frameCount > 0 else { return }
+        guard frameCount > 0 else { return }
 
         let abl = UnsafeMutableAudioBufferListPointer(ioData)
         if abl.count >= 2,
            let left = abl[0].mData?.assumingMemoryBound(to: Float.self),
            let right = abl[1].mData?.assumingMemoryBound(to: Float.self) {
-            sharedProcessor.process(
-                leftChannel: left,
-                rightChannel: right,
-                frameCount: frameCount,
-                isolationLevel: level
-            )
+            sharedIsolationState.tryProcess(left: left, right: right, frameCount: frameCount)
         } else if abl.count == 1,
                   abl[0].mNumberChannels >= 2,
                   let interleaved = abl[0].mData?.assumingMemoryBound(to: Float.self) {
-            sharedProcessor.processInterleaved(
-                samples: interleaved,
-                frameCount: frameCount,
-                isolationLevel: level
-            )
+            sharedIsolationState.tryProcessInterleaved(samples: interleaved, frameCount: frameCount)
         }
     }
 
     private func triggerStreamMigrationIfNeeded() {
-        sharedIsolationLevel = isolationLevel
+        sharedIsolationState.setLevel(isolationLevel)
         guard isEnabled, isolationLevel > 0.05 else { return }
 
         // If currently playing through AVPlayer (streaming in PlayerCore),

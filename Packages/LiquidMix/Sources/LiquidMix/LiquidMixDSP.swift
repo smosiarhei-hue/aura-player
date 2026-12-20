@@ -287,6 +287,7 @@ public final class BeatEchoTail {
     private let framesL: Int
     private let framesR: Int
     private let toneLpf: StereoBiquad
+    private let sendHpf: StereoBiquad
     private var posL = 0
     private var posR = 0
 
@@ -298,27 +299,39 @@ public final class BeatEchoTail {
         self.delayLeft = [Float](repeating: 0, count: framesL)
         self.delayRight = [Float](repeating: 0, count: framesR)
         self.toneLpf = StereoBiquad(channels: 2)
-        self.toneLpf.setLowPass(sampleRate: Double(sampleRate), freqHz: 4200.0)
+        self.toneLpf.setLowPass(sampleRate: Double(sampleRate), freqHz: 4400.0)
+        self.sendHpf = StereoBiquad(channels: 2)
+        self.sendHpf.setHighPass(sampleRate: Double(sampleRate), freqHz: 240.0)
     }
 
     public func processFrame(_ l: inout Float, _ r: inout Float, sendAmount: Float, wetLevel: Float, dryGain: Float = 1.0) {
-        let inL = l
-        let inR = r
-        let tapL = delayLeft[posL]
-        let tapR = delayRight[posR]
+        let inL = l.isFinite ? l : 0
+        let inR = r.isFinite ? r : 0
+        let tapL = delayLeft[posL].isFinite ? delayLeft[posL] : 0
+        let tapR = delayRight[posR].isFinite ? delayRight[posR] : 0
 
-        let nextL = toneLpf.process(channel: 0, input: Double(inL * sendAmount + tapR * 0.48))
-        let nextR = toneLpf.process(channel: 1, input: Double(inR * sendAmount + tapL * 0.48))
-        delayLeft[posL] = nextL.isFinite ? Float(0.85 * tanh(nextL / 0.85)) : 0
-        delayRight[posR] = nextR.isFinite ? Float(0.85 * tanh(nextR / 0.85)) : 0
+        let hpL = Float(sendHpf.process(channel: 0, input: Double(inL)))
+        let hpR = Float(sendHpf.process(channel: 1, input: Double(inR)))
+        let fbL = (hpL.isFinite ? hpL : 0) * sendAmount + tapR * 0.44
+        let fbR = (hpR.isFinite ? hpR : 0) * sendAmount + tapL * 0.44
+        let nextL = toneLpf.process(channel: 0, input: Double(fbL))
+        let nextR = toneLpf.process(channel: 1, input: Double(fbR))
+        delayLeft[posL] = nextL.isFinite ? Float(0.76 * tanh(nextL / 0.76)) : 0
+        delayRight[posR] = nextR.isFinite ? Float(0.76 * tanh(nextR / 0.76)) : 0
 
         let scaledWet = wetLevel * 0.58
         let duckedDry = dryGain * (1.0 - 0.18 * min(max(scaledWet, 0), 0.6))
-        l = inL * duckedDry + tapL * scaledWet
-        r = inR * duckedDry + tapR * scaledWet
+        let outL = inL * duckedDry + tapL * scaledWet
+        let outR = inR * duckedDry + tapR * scaledWet
+        l = outL.isFinite ? outL : 0
+        r = outR.isFinite ? outR : 0
 
         posL = (posL + 1) % framesL
         posR = (posR + 1) % framesR
+    }
+
+    public func processFramePreFader(_ l: inout Float, _ r: inout Float, sendAmount: Float, wetLevel: Float, dryGain: Float = 1.0) {
+        processFrame(&l, &r, sendAmount: sendAmount, wetLevel: wetLevel, dryGain: dryGain)
     }
 }
 
@@ -341,8 +354,10 @@ public final class StereoDjWashReverb {
     private var apPosL = [Int](repeating: 0, count: 4)
     private var apPosR = [Int](repeating: 0, count: 4)
     private let hpA: Float
-    private var hpY: Float = 0
-    private var hpX: Float = 0
+    private var hpYL: Float = 0
+    private var hpXL: Float = 0
+    private var hpYR: Float = 0
+    private var hpXR: Float = 0
 
     public init(sampleRate: Int) {
         let scale = Double(sampleRate) / 44100.0
@@ -356,52 +371,69 @@ public final class StereoDjWashReverb {
         self.hpA = Float(rc / (rc + dt))
     }
 
-    public func processFrame(instL: inout Float, instR: inout Float, vocL: Float, vocR: Float, wet: Float) {
-        let l = instL + vocL
-        let r = instR + vocR
-        let x = 0.5 * (l + r)
-        hpY = hpA * (hpY + x - hpX)
-        hpX = x
-        let input = hpY.isFinite ? hpY * 0.085 : 0
+    public func processFrame(instL: inout Float, instR: inout Float, vocL: Float, vocR: Float, wet: Float, sendScale: Float = 1.0) {
+        let safeInstL = instL.isFinite ? instL : 0
+        let safeInstR = instR.isFinite ? instR : 0
+        let safeVocL = vocL.isFinite ? vocL : 0
+        let safeVocR = vocR.isFinite ? vocR : 0
+        let safeSend = sendScale.isFinite ? min(max(sendScale, 0), 1) : 0
+        let safeWet = wet.isFinite ? min(max(wet, 0), 1) : 0
+
+        let xl = (safeInstL + safeVocL) * safeSend
+        let xr = (safeInstR + safeVocR) * safeSend
+        hpYL = hpA * (hpYL + xl - hpXL)
+        hpXL = xl
+        hpYR = hpA * (hpYR + xr - hpXR)
+        hpXR = xr
+        let rawInL = hpYL.isFinite ? hpYL : 0
+        let rawInR = hpYR.isFinite ? hpYR : 0
+        if !hpYL.isFinite { hpYL = 0; hpXL = 0 }
+        if !hpYR.isFinite { hpYR = 0; hpXR = 0 }
+        let inL = (rawInL * 0.80 + rawInR * 0.20) * 0.085
+        let inR = (rawInR * 0.80 + rawInL * 0.20) * 0.085
 
         var outL: Float = 0
         var outR: Float = 0
         for i in 0..<8 {
             let pl = combPosL[i]
-            let yl = combL[i][pl]
-            combFiltL[i] = yl * (1 - Self.damp) + combFiltL[i] * Self.damp
-            combL[i][pl] = input + combFiltL[i] * Self.feedback
+            let yl = combL[i][pl].isFinite ? combL[i][pl] : 0
+            var fl = yl * (1 - Self.damp) + combFiltL[i] * Self.damp
+            if !fl.isFinite { fl = 0; combFiltL[i] = 0 } else { combFiltL[i] = fl }
+            combL[i][pl] = inL + fl * Self.feedback
             combPosL[i] = (pl + 1) % combL[i].count
             outL += yl
 
             let pr = combPosR[i]
-            let yr = combR[i][pr]
-            combFiltR[i] = yr * (1 - Self.damp) + combFiltR[i] * Self.damp
-            combR[i][pr] = input + combFiltR[i] * Self.feedback
+            let yr = combR[i][pr].isFinite ? combR[i][pr] : 0
+            var fr = yr * (1 - Self.damp) + combFiltR[i] * Self.damp
+            if !fr.isFinite { fr = 0; combFiltR[i] = 0 } else { combFiltR[i] = fr }
+            combR[i][pr] = inR + fr * Self.feedback
             combPosR[i] = (pr + 1) % combR[i].count
             outR += yr
         }
 
         for i in 0..<4 {
             let pl = apPosL[i]
-            let bo = apL[i][pl]
+            let bo = apL[i][pl].isFinite ? apL[i][pl] : 0
             let o = -outL + bo
-            apL[i][pl] = outL + bo * 0.5
+            let nw = outL + bo * 0.5
+            apL[i][pl] = nw.isFinite ? nw : 0
             apPosL[i] = (pl + 1) % apL[i].count
-            outL = o
+            outL = o.isFinite ? o : 0
 
             let pr = apPosR[i]
-            let bo2 = apR[i][pr]
+            let bo2 = apR[i][pr].isFinite ? apR[i][pr] : 0
             let o2 = -outR + bo2
-            apR[i][pr] = outR + bo2 * 0.5
+            let nw2 = outR + bo2 * 0.5
+            apR[i][pr] = nw2.isFinite ? nw2 : 0
             apPosR[i] = (pr + 1) % apR[i].count
-            outR = o2
+            outR = o2.isFinite ? o2 : 0
         }
 
         outL = outL / (1 + abs(outL) / 0.85)
         outR = outR / (1 + abs(outR) / 0.85)
-        instL += outL * wet * 0.48
-        instR += outR * wet * 0.48
+        instL = safeInstL + (outL.isFinite ? outL * safeWet * 0.48 : 0)
+        instR = safeInstR + (outR.isFinite ? outR * safeWet * 0.48 : 0)
     }
 }
 
@@ -424,7 +456,17 @@ public final class DjTransitionRiser {
         lpf.setLowPass(sampleRate: self.sampleRate, freqHz: 1200.0, q: 1.65)
     }
 
-    public func processFrame(t: Double, dropT: Double, enableSubDrop: Bool = false) -> (l: Float, r: Float) {
+    public func processFrame(
+        t: Double,
+        dropT: Double,
+        enableSubDrop: Bool = false,
+        isBeatMatched: Bool = true,
+        outEnergy: Float = 0.72,
+        inDropLowEnergy: Float = 0.72
+    ) -> (l: Float, r: Float) {
+        let energyScale = min(max(outEnergy.isFinite ? outEnergy : 0.72, 0.25), 1.0)
+        let matchScale: Float = isBeatMatched ? 1.0 : 0.45
+        let subScale = min(max(inDropLowEnergy.isFinite ? inDropLowEnergy : 0.72, 0.20), 1.0)
         var noiseL: Float = 0
         var noiseR: Float = 0
         if t >= dropT - 0.18 && t <= dropT + 0.05 {
@@ -432,17 +474,17 @@ public final class DjTransitionRiser {
             let env: Float
             if t <= dropT {
                 u = min(max((t - (dropT - 0.18)) / 0.18, 0.0), 1.0)
-                env = Float(u * u * 0.052)
+                env = Float(u * u * 0.048) * energyScale * matchScale
             } else {
                 u = 1.0
                 let rel = min(max((dropT + 0.05 - t) / 0.05, 0.0), 1.0)
-                env = Float(rel * 0.052)
+                env = Float(rel * 0.048) * energyScale * matchScale
             }
 
             if (updateCounter & 63) == 0 || lastU < 0.0 {
                 lastU = u
-                hpf.setHighPass(sampleRate: sampleRate, freqHz: 300.0 + 2200.0 * u * u, q: 1.65)
-                lpf.setLowPass(sampleRate: sampleRate, freqHz: 900.0 + 5200.0 * u, q: 1.65)
+                hpf.setHighPass(sampleRate: sampleRate, freqHz: 350.0 + 2600.0 * u * u, q: 1.55)
+                lpf.setLowPass(sampleRate: sampleRate, freqHz: 1100.0 + 5800.0 * u, q: 1.55)
             }
             updateCounter += 1
 
@@ -453,14 +495,14 @@ public final class DjTransitionRiser {
         }
 
         var sub: Float = 0
-        if enableSubDrop && t >= dropT && t <= dropT + 0.075 {
+        if enableSubDrop && isBeatMatched && t >= dropT && t <= dropT + 0.075 {
             let uSub = (t - dropT) / 0.075
             let freq = 35.0 + 25.0 * exp(-uSub * 4.0)
             subPhase += 2.0 * .pi * freq / sampleRate
             if subPhase > .pi * 2.0 { subPhase -= .pi * 2.0 }
             let attack = min(1.0, uSub * 16.0)
             let decay = exp(-uSub * 3.1)
-            sub = Float(sin(subPhase) * attack * decay * 0.22)
+            sub = Float(sin(subPhase) * attack * decay * 0.22) * subScale
         } else if t < dropT {
             subPhase = 0.0
         }
@@ -579,9 +621,12 @@ public final class WsolaTimeStretch {
     ) {
         self.sr = max(8000, sampleRate)
         self.fullSrc = fullInterleaved
-        self.vocSrc = vocInterleaved
-        self.instSrc = instInterleaved
         self.totalFrames = fullInterleaved.count / 2
+        let minStemSamples = self.totalFrames * 2
+        let validVoc = (vocInterleaved?.count ?? 0) >= minStemSamples
+        let validInst = (instInterleaved?.count ?? 0) >= minStemSamples
+        self.vocSrc = (validVoc && validInst) ? vocInterleaved : nil
+        self.instSrc = (validVoc && validInst) ? instInterleaved : nil
 
         let hop = min(max(Int(round(Double(self.sr) * 0.018)), 160), 2048)
         self.hs = hop

@@ -15,12 +15,14 @@ public actor LiquidMixEncoderEngine {
     public init() {}
 
     public func unloadSessions() async {
-        if let encoderSession { await encoderSession.close() }
-        if let mixerSession { await mixerSession.close() }
+        let oldEnc = encoderSession
+        let oldMix = mixerSession
         encoderSession = nil
         mixerSession = nil
         loadedEncoderPath = nil
         loadedMixerPath = nil
+        if let oldEnc { await oldEnc.close() }
+        if let oldMix { await oldMix.close() }
     }
 
     public func analyze(
@@ -532,8 +534,8 @@ public actor LiquidMixEncoderEngine {
             )
         }
 
-        let incomingDropT: Double? = (baseline.isBeatMatched && hasTeaseB && dropSecB > entry + 0.8 && dropSecB < entry + blend * 0.52)
-            ? min(max((dropSecB - entry) / max(1.0, blend), 0.16), 0.48)
+        let incomingDropT: Double? = (baseline.isBeatMatched && dropSecB > 1.5 && dropSecB < entry + blend * 0.62)
+            ? min(max((dropSecB - entry) / max(1.0, blend), 0.16), 0.56)
             : nil
 
         let shapedCurves = Self.shapeDjMixerCurves(
@@ -544,7 +546,7 @@ public actor LiquidMixEncoderEngine {
             outVocal: outVocal,
             inVocal: inVocal,
             vocSwitchT: vocSwitchT,
-            syncedLyricVocInT: Self.hasValidNeuralCrossover(pred.curves) ? nil : maxVocInT,
+            syncedLyricVocInT: maxVocInT,
             incomingDropT: incomingDropT
         )
         let handoverFraction = Self.computeHandoverFraction(shapedCurves)
@@ -783,7 +785,7 @@ public actor LiquidMixEncoderEngine {
             }
         }
 
-        let probs = softmaxWithTemperature(styleLogits, temperature: 1.0)
+        let probs = softmaxWithTemperature(styleLogits, temperature: 1.85)
         let rec = recentStyles ?? []
         let seed = pairSeed & 0x7FFF_FFFF
         var pick = -1
@@ -858,7 +860,7 @@ public actor LiquidMixEncoderEngine {
         ctx[12] = min(Float(firstVoc) / 4.0, 16.0) / 16.0
         ctx[13] = Float(a.validBeats) / 4.0 / 16.0
         ctx[14] = Float(b.validBeats) / 4.0 / 16.0
-        ctx[15] = (matched && dist <= 1 && a.validBeats >= 64 && b.validBeats >= 64) ? 1 : 0
+        ctx[15] = (matched && dist <= 2 && a.validBeats >= 32 && b.validBeats >= 32) ? 1 : 0
         return ctx
     }
 
@@ -875,17 +877,29 @@ public actor LiquidMixEncoderEngine {
 
     public static func computeHandoverFraction(_ curves: [Float]) -> Double {
         guard curves.count >= steps * channels else { return 0.50 }
-        for i in 1..<(steps - 1) {
+        var vocStart = -1
+        for i in stride(from: steps - 2, through: 1, by: -1) {
             let o = i * channels
             if curves[o + 11] >= 0.50 && curves[o + 10] <= 0.25 {
-                return min(max(Double(i) / Double(steps - 1), 0.12), 0.90)
+                vocStart = i
+            } else if vocStart > 0 {
+                break
             }
         }
-        for i in 1..<(steps - 1) {
+        if vocStart > 0 {
+            return min(max(Double(vocStart) / Double(steps - 1), 0.12), 0.90)
+        }
+        var bassStart = -1
+        for i in stride(from: steps - 2, through: 1, by: -1) {
             let o = i * channels
             if curves[o + 3] >= 0.50 && curves[o + 0] <= 0.50 {
-                return min(max(Double(i) / Double(steps - 1), 0.12), 0.90)
+                bassStart = i
+            } else if bassStart > 0 {
+                break
             }
+        }
+        if bassStart > 0 {
+            return min(max(Double(bassStart) / Double(steps - 1), 0.12), 0.90)
         }
         return 0.50
     }
@@ -957,10 +971,10 @@ public actor LiquidMixEncoderEngine {
                     break
                 }
             }
+            if !isUsableNeuralCurve(rawCurves) {
+                repairNeuralBassZigZagInPlace(&c, sw: modelSw)
+            }
             if syncedLyricVocInT != nil {
-                if !isUsableNeuralCurve(rawCurves) {
-                    repairNeuralBassZigZagInPlace(&c, sw: modelSw)
-                }
                 modelSw = applyMaxVocalInTarget(&c, currentSw: modelSw, maxVocInT: syncedLyricVocInT, beatMatched: beatMatched, keyClash: keyClash, style: style)
             }
             if style == .tapeStopDrop || style == .quickDropCut {
@@ -1374,10 +1388,11 @@ public actor LiquidMixEncoderEngine {
         c[last + 0] = 0
         c[last + 3] = 1
         var p3Start = -1
-        for i in max(4, sw)..<(steps - 2) {
+        for i in stride(from: steps - 2, through: max(4, sw), by: -1) {
             let o = i * channels
             if c[o + 11] >= 0.85 && c[o + 10] <= 0.05 && c[o + 3] >= 0.85 {
                 p3Start = i
+            } else if p3Start > 0 {
                 break
             }
         }
@@ -1414,10 +1429,11 @@ public actor LiquidMixEncoderEngine {
 
     private static func enforceNeuralSafetyInvariants(_ c: inout [Float], sw: Int) {
         var p3Start = -1
-        for i in max(4, sw)..<(steps - 2) {
+        for i in stride(from: steps - 2, through: max(4, sw), by: -1) {
             let o = i * channels
             if c[o + 11] >= 0.85 && c[o + 10] <= 0.05 && c[o + 3] >= 0.85 {
                 p3Start = i
+            } else if p3Start > 0 {
                 break
             }
         }

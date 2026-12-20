@@ -13,6 +13,7 @@ void SonivoMixFXInit(SonivoMixFX *fx) {
     atomic_init(&fx->echoFeedback, 0);
     atomic_init(&fx->delayMs, 375);
     atomic_init(&fx->reverbWet, 0);
+    atomic_init(&fx->resetRequested, 0);
     fx->sampleRate = 48000;
 }
 
@@ -34,10 +35,8 @@ void SonivoMixFXPrepare(SonivoMixFX *fx, double sampleRate) {
 }
 
 void SonivoMixFXReset(SonivoMixFX *fx) {
-    if (fx->delayBuf && fx->delayCap) memset(fx->delayBuf, 0, fx->delayCap * sizeof(float));
-    fx->delayPos = 0;
-    fx->reverbL = 0;
-    fx->reverbR = 0;
+    if (!fx) return;
+    atomic_store_explicit(&fx->resetRequested, 1, memory_order_release);
 }
 
 void SonivoMixFXDestroy(SonivoMixFX *fx) {
@@ -61,6 +60,12 @@ void SonivoMixFXSet(SonivoMixFX *fx, float echoWet, float echoFeedback, float de
 void SonivoMixFXProcess(SonivoMixFX *fx, float **channels, const size_t *strides,
                         unsigned count, size_t frames) {
     if (!fx || !fx->prepared || !fx->delayBuf || !channels || count == 0 || frames == 0) return;
+    if (atomic_exchange_explicit(&fx->resetRequested, 0, memory_order_acq_rel)) {
+        memset(fx->delayBuf, 0, fx->delayCap * sizeof(float));
+        fx->delayPos = 0;
+        fx->reverbL = 0;
+        fx->reverbR = 0;
+    }
     float echoWet = atomic_load_explicit(&fx->echoWet, memory_order_relaxed) / 1000.f;
     float echoFb = atomic_load_explicit(&fx->echoFeedback, memory_order_relaxed) / 1000.f;
     float reverbWet = atomic_load_explicit(&fx->reverbWet, memory_order_relaxed) / 1000.f;

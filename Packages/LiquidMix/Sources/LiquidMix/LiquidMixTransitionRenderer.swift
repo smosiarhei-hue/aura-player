@@ -33,7 +33,7 @@ public enum LiquidMixTransitionRenderer {
         let outRate = Double(max(0.82, min(1.18, plan.outgoingLoopTempoRatio)))
         let inRate = Double(max(0.82, min(1.18, plan.incomingTempoRatio)))
         let outNeededSec = max(4.0, preSrcAdv + plan.blendDurationSeconds * outRate + 0.6)
-        let inNeededSec = max(4.0, plan.blendDurationSeconds * inRate + 0.6)
+        let inNeededSec = max(4.0, plan.blendDurationSeconds * max(inRate, 1.0) + 1.2)
 
         let slicedOut = (predecodedOutgoing?.sampleRate == renderSampleRate && predecodedOutgoing?.channels == 2)
             ? predecodedOutgoing?.sliced(startSeconds: max(0.0, plan.mixTriggerOutSec), maxDurationSeconds: outNeededSec)
@@ -178,7 +178,7 @@ public enum LiquidMixTransitionRenderer {
             return nil
         }()
         let washReverb = (neuralCurves != nil || plan.style == .quickDropCut) ? StereoDjWashReverb(sampleRate: sr) : nil
-        let needsRiser = plan.style == .quickDropCut || plan.style == .tapeStopDrop || plan.style == .rhythmicBeatGate
+        let needsRiser = plan.style == .quickDropCut || plan.style == .tapeStopDrop || plan.style == .rhythmicBeatGate || plan.style == .filterEchoSweep
         let riser = needsRiser ? DjTransitionRiser(sampleRate: sr) : nil
         let dropT: Double = {
             if let neuralCurves {
@@ -228,6 +228,8 @@ public enum LiquidMixTransitionRenderer {
         var neuralReverbHold: Float = 0
         var envVocOut: Float = 0
         var envVocIn: Float = 0
+        var inKickLowState: Float = 0
+        let kickLowLpCoeff: Float = 1.0 - expf(-2.0 * .pi * 150.0 / Float(max(8000, sr)))
         let vocEnvCoeff: Float = 1.0 - expf(-1.0 / (0.025 * Float(sr)))
         let echoReleaseCoeff: Float = expf(-1.0 / (0.55 * Float(sr)))
         let vocEchoReleaseCoeff: Float = expf(-1.0 / (0.65 * Float(sr)))
@@ -327,7 +329,7 @@ public enum LiquidMixTransitionRenderer {
             }
 
             // Smooth end-of-AutoMix return to Track B's native 1.0x BPM (prevents abrupt speed snap after handover)
-            if !nativeBpmReturnTriggered && plan.isBeatMatched && t >= 0.78 && abs(plan.incomingTempoRatio - 1.0) >= 0.008 {
+            if !nativeBpmReturnTriggered && !phase3RateReleased && plan.isBeatMatched && t >= 0.78 && abs(plan.incomingTempoRatio - 1.0) >= 0.008 {
                 nativeBpmReturnTriggered = true
                 let returnSec = min(max((0.985 - t) * plan.blendDurationSeconds, 0.80), 4.5)
                 inStretch.rampRate(to: 1.0, durationSeconds: returnSec)
@@ -381,25 +383,11 @@ public enum LiquidMixTransitionRenderer {
             var p = MixerFrameParams()
             if let neuralCurves {
                 p = computeNeuralParameters(curves: neuralCurves, t: t)
-                if plan.style == .quickDropCut {
-                    if t >= dropT {
-                        let dropU = min(max((t - dropT) / max(0.15, 1.0 - dropT), 0.0), 1.0)
-                        p.hpfInHz = 20
-                        p.lowIn = max(p.lowIn, min(1.18, Float(0.95 + 0.23 * max(0.0, 1.0 - dropU * 2.2))))
-                        p.highIn = max(p.highIn, 0.85)
-                        p.lowOut = max(p.lowOut, Float(0.42 * pow(1.0 - dropU, 1.5)))
-                        p.hpfOutHz = min(p.hpfOutHz, 120 + Float(180.0 * dropU))
-                        p.reverbWash = max(p.reverbWash, Float(0.42 * cos(dropU * .pi * 0.48)))
-                    } else {
-                        let preU = t / max(0.08, dropT)
-                        p.reverbWash = max(p.reverbWash, Float(0.32 * preU))
-                    }
-                }
                 if p.gateDepth > 0.01 {
                     let lfo = Float(0.5 + 0.5 * cos(gatePhase))
-                    let shaped = plan.style == .rhythmicBeatGate ? powf(lfo, 2.2) : lfo
-                    let gateEnv = 1.0 - p.gateDepth * (1.0 - shaped)
-                    p.lowOut *= gateEnv
+                    let shaped = plan.style == .rhythmicBeatGate ? powf(lfo, 1.35) : powf(lfo, 1.15)
+                    let effDepth = min(p.gateDepth, 0.34)
+                    let gateEnv = 1.0 - effDepth * (1.0 - shaped)
                     p.highOut *= gateEnv
                 }
 
@@ -418,22 +406,16 @@ public enum LiquidMixTransitionRenderer {
                     neuralVocEchoWetHold = max(neuralVocEchoWetHold * vocEchoReleaseCoeff, p.vocEchoSendOut * 0.78)
                     neuralReverbHold = max(neuralReverbHold * revReleaseCoeff, p.reverbWash)
                 }
-                if t > 0.94 {
-                    let rf = min(max(Float((1.0 - t) / 0.06), 0), 1)
-                    neuralReverbHold *= rf
-                }
-                if t > 0.95 {
-                    let tf = min(max(Float((1.0 - t) / 0.05), 0), 1)
-                    neuralEchoWetHold *= tf
-                    neuralVocEchoWetHold *= tf
-                }
-                p.echoWetOut = max(p.echoWetOut, neuralEchoWetHold)
-                p.vocEchoWetOut = max(p.vocEchoWetOut, neuralVocEchoWetHold)
-                p.reverbWash = max(p.reverbWash, neuralReverbHold)
+                let revTailFade = t > 0.94 ? min(max(Float((1.0 - t) / 0.06), 0), 1) : 1.0
+                let echoTailFade = t > 0.95 ? min(max(Float((1.0 - t) / 0.05), 0), 1) : 1.0
+                p.echoWetOut = max(p.echoWetOut, neuralEchoWetHold) * echoTailFade
+                p.vocEchoWetOut = max(p.vocEchoWetOut, neuralVocEchoWetHold) * echoTailFade
+                p.reverbWash = max(p.reverbWash, neuralReverbHold) * revTailFade
 
                 if inPhase3Clean && !phase3RateReleased &&
                     p.echoWetOut <= 0.02 && p.vocEchoWetOut <= 0.02 && p.reverbWash <= 0.02 {
                     phase3RateReleased = true
+                    nativeBpmReturnTriggered = true
                     inStretch.rampRate(to: 1.0, durationSeconds: min(2.5, max(0.3, (1.0 - t) * plan.blendDurationSeconds)))
                 }
             } else {
@@ -448,19 +430,19 @@ public enum LiquidMixTransitionRenderer {
                 envVocIn += vocEnvCoeff * (ampB - envVocIn)
                 if p.vocOutGain > 0.05 && p.vocInGain > 0.05 && envVocOut > 0.02 && envVocIn > 0.02 {
                     let duck = min(max(1.0 - min(envVocOut, envVocIn) * 14.0, 0), 1)
-                    if t < 0.52 { p.vocInGain *= duck } else { p.vocOutGain *= duck }
+                    if p.vocOutGain >= p.vocInGain { p.vocInGain *= duck } else { p.vocOutGain *= duck }
                 }
             }
 
             // Sub-bass power ceiling & headroom bus scaling
             let lowSum = p.lowOut + p.lowIn
-            if lowSum > 1.08 {
-                let ls = 1.08 / lowSum
+            if lowSum > 1.38 {
+                let ls = 1.38 / lowSum
                 p.lowOut *= ls; p.lowIn *= ls
             }
             let lowPow = p.lowOut * p.lowOut + p.lowIn * p.lowIn
-            if lowPow > 1.0 {
-                let lp = sqrtf(1.0 / lowPow)
+            if lowPow > 1.18 {
+                let lp = sqrtf(1.18 / lowPow)
                 p.lowOut *= lp; p.lowIn *= lp
             }
 
@@ -482,7 +464,7 @@ public enum LiquidMixTransitionRenderer {
             } else {
                 let pMid = dryA * dryA + dryB * dryB + wetLoad * wetLoad
                 let cohPeak = 0.92 * (dryA + dryB) + 0.90 * wetLoad
-                busScale = min(max(decorrTrim * min(0.94 / sqrtf(max(0.8836, pMid)), 0.94 / max(0.94, cohPeak)), 0.50), 1.0)
+                busScale = min(max(decorrTrim * min(0.94 / sqrtf(max(0.8836, pMid)), 0.94 / max(0.94, cohPeak)), 0.92), 1.0)
             }
 
             outCrossover.processFrame(
@@ -492,16 +474,19 @@ public enum LiquidMixTransitionRenderer {
                 djHighPassHz: p.hpfOutHz,
                 midDuckGain: p.midOutGain,
                 djLowPassHz: p.lpfOutHz,
-                bypassWhenUnity: false
+                bypassWhenUnity: true
             )
             if p.echoSendOut > 0.01 || p.echoWetOut > 0.01 {
-                outEcho.processFrame(&outInstL, &outInstR, sendAmount: p.echoSendOut, wetLevel: p.echoWetOut)
+                outEcho.processFramePreFader(&outInstL, &outInstR, sendAmount: p.echoSendOut, wetLevel: p.echoWetOut)
             }
 
-            let inEnergy = max(abs(inInstL), abs(inInstR))
+            let inMono = 0.5 * (inInstL + inInstR)
+            inKickLowState += kickLowLpCoeff * (inMono - inKickLowState)
+            let inEnergy = abs(inKickLowState)
             let kCoeff = inEnergy > inKickGlueEnv ? kickAttackCoeff : kickReleaseCoeff
             inKickGlueEnv = kCoeff * inKickGlueEnv + (1.0 - kCoeff) * inEnergy
 
+            let vocInActive: Float = min(max((envVocIn - 0.018) / 0.14, 0.0), 1.0)
             if outHasStems {
                 let isVocOverBeat = plan.style == .mashupVocalOverBeat || plan.style == .mashupStemBridge
                 let beatRideActive = isVocOverBeat && p.lowIn > 0.22 && p.vocOutGain > 0.18
@@ -519,20 +504,28 @@ public enum LiquidMixTransitionRenderer {
                     outVocR = midV - sideV
                 }
                 let effVocSend: Float = beatRideActive ? max(p.vocEchoSendOut, 0.34) : p.vocEchoSendOut
-                let vocInActive: Float = min(max((envVocIn - 0.018) / 0.14, 0.0), 1.0)
-                let effVocWet: Float = (beatRideActive ? max(p.vocEchoWetOut, 0.28) : p.vocEchoWetOut) * (beatRideActive ? (1.0 - 0.85 * vocInActive) : 1.0)
+                let effVocWet: Float = (beatRideActive ? max(p.vocEchoWetOut, 0.28) : p.vocEchoWetOut) * (1.0 - 0.85 * vocInActive)
                 if beatRideActive && p.reverbWash < 0.22 {
                     p.reverbWash = 0.22 * (1.0 - 0.85 * vocInActive)
                 }
                 if effVocSend > 0.01 || effVocWet > 0.01 {
-                    outVocEcho.processFrame(&outVocL, &outVocR, sendAmount: effVocSend, wetLevel: effVocWet, dryGain: p.vocOutGain)
+                    outVocEcho.processFramePreFader(&outVocL, &outVocR, sendAmount: effVocSend, wetLevel: effVocWet, dryGain: p.vocOutGain)
                 } else {
                     outVocL *= p.vocOutGain; outVocR *= p.vocOutGain
                 }
             }
 
+            let brakeSendFreeze: Float = (tapeBrakeTriggered && t > dropT - 0.02) ? 0.0 : 1.0
+            let cleanPitchSendGate: Float = (1.0 - 0.85 * vocInActive) * brakeSendFreeze
             if let washReverb, p.reverbWash > 0.01 {
-                washReverb.processFrame(instL: &outInstL, instR: &outInstR, vocL: outVocL, vocR: outVocR, wet: p.reverbWash)
+                washReverb.processFrame(
+                    instL: &outInstL,
+                    instR: &outInstR,
+                    vocL: outVocL,
+                    vocR: outVocR,
+                    wet: p.reverbWash,
+                    sendScale: cleanPitchSendGate
+                )
             }
 
             inCrossover.processFrame(
@@ -542,7 +535,7 @@ public enum LiquidMixTransitionRenderer {
                 djHighPassHz: p.hpfInHz,
                 midDuckGain: p.midDuckIn,
                 djLowPassHz: p.lpfInHz,
-                bypassWhenUnity: false
+                bypassWhenUnity: true
             )
             if inHasStems {
                 let vgIn = p.vocInGain * busScale
@@ -552,7 +545,8 @@ public enum LiquidMixTransitionRenderer {
             let riserSample: (l: Float, r: Float) = riser?.processFrame(
                 t: t,
                 dropT: dropT,
-                enableSubDrop: plan.style == .quickDropCut
+                enableSubDrop: plan.style == .quickDropCut,
+                isBeatMatched: plan.isBeatMatched
             ) ?? (l: 0, r: 0)
             let mixL = outInstL + outVocL + inInstL + inVocL + riserSample.l
             let mixR = outInstR + outVocR + inInstR + inVocR + riserSample.r
@@ -608,13 +602,13 @@ public enum LiquidMixTransitionRenderer {
         func val(_ k: Int) -> Float { c[i0 * ch + k] * (1 - fr) + c[i1 * ch + k] * fr }
 
         var lo = val(0), mo = val(1), ho = val(2), li = val(3), mi = val(4), hi = val(5)
-        if lo + li > 1.08 {
-            let bs = 1.08 / (lo + li)
+        if lo + li > 1.56 {
+            let bs = 1.56 / (lo + li)
             lo *= bs; li *= bs
         }
         let pw = lo * lo + li * li
-        if pw > 1.0 {
-            let s = sqrtf(1.0 / pw)
+        if pw > 1.36 {
+            let s = sqrtf(1.36 / pw)
             lo *= s; li *= s
         }
 

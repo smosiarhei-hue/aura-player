@@ -10,6 +10,7 @@ final class PlaybackAudioSessionCoordinator {
     private var installed = false
     private var ownership = SonivoPlaybackOwnership()
     private var wasPlayingBeforeInterruption = false
+    private var isInterrupted = false
     private var observers: [NSObjectProtocol] = []
 
     func install() {
@@ -29,13 +30,17 @@ final class PlaybackAudioSessionCoordinator {
                 guard let rawType, let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
                 switch type {
                 case .began:
-                    self.wasPlayingBeforeInterruption = PlayerCore.shared.isPlaying
+                    if !self.isInterrupted {
+                        self.wasPlayingBeforeInterruption = PlayerCore.shared.isPlaying
+                        self.isInterrupted = true
+                    }
                     self.ownership.interruptionBegan()
                     UIApplication.shared.endReceivingRemoteControlEvents()
                     PlayerCore.shared.relinquishSystemPlaybackSurface()
                     AutoMixV2NowPlayingCenter.shared.relinquishForOtherPlayback()
                     PlayerCore.shared.pause()
                 case .ended:
+                    self.isInterrupted = false
                     PlaybackAudioSessionCoordinator.shared.prepare()
                     let shouldResume = AVAudioSession.InterruptionOptions(rawValue: rawOptions).contains(.shouldResume)
                     self.ownership.interruptionEnded()
@@ -78,7 +83,7 @@ final class PlaybackAudioSessionCoordinator {
 
         observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { _ in
             Task { @MainActor in
-                PlaybackAudioSessionCoordinator.shared.prepare()
+                PlayerCore.shared.handleEngineConfigurationChange()
             }
         })
 

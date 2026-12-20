@@ -314,6 +314,11 @@ final class PlayerCore {
                 : CrossfadeCurve.gains(progress: p)
             outgoing = gains.outgoing; incoming = gains.incoming
         }
+        if activeLiquidMixRender != nil {
+            activeStreamingPlayer.volume = 0
+            idleStreamingPlayer.volume = 0
+            return
+        }
         activeStreamingPlayer.volume = outgoing * volume
         idleStreamingPlayer.volume = incomingIsStream ? incoming * volume : 0
     }
@@ -433,7 +438,18 @@ final class PlayerCore {
 
     /// Rebuild invalidated CoreAudio objects, retaining queue/position but never auto-playing.
     func handleMediaServicesReset() {
+        let savedPos: Double = {
+            if isUsingStreamPlayer {
+                let s = CMTimeGetSeconds(activeStreamingPlayer.currentTime())
+                if s.isFinite && s >= 0 { return s }
+            }
+            let p = playbackProgress
+            return p.isFinite && p >= 0 ? p : pausedProgress
+        }()
         pause()
+        pausedProgress = savedPos
+        progress = savedPos
+        anchorOffset = savedPos
         playbackGainState.resetAll()
         cancelTransition()
         streamMigrationTask?.cancel()
@@ -458,6 +474,10 @@ final class PlayerCore {
         timePitchB = AVAudioUnitTimePitch()
         eqNodeA = AVAudioUnitEQ(numberOfBands: Self.bandFrequencies.count)
         eqNodeB = AVAudioUnitEQ(numberOfBands: Self.bandFrequencies.count)
+        mixFXDelayA = AVAudioUnitDelay()
+        mixFXDelayB = AVAudioUnitDelay()
+        mixFXPlateA = AVAudioUnitReverb()
+        mixFXPlateB = AVAudioUnitReverb()
         looperPlayer = AVAudioPlayerNode()
         looperTimePitch = AVAudioUnitTimePitch()
         looperEQ = AVAudioUnitEQ(numberOfBands: Self.bandFrequencies.count)
@@ -471,6 +491,10 @@ final class PlayerCore {
         idleStreamingPlayer = streamingPlayerB
         activeAudioFile = nil
         incomingAudioFile = nil
+        preLiquidMixWasStream = false
+        preLiquidMixAudioFile = nil
+        preLiquidMixLocalURL = nil
+        preLiquidMixStreamURL = nil
         if let scratch = activeScratchURL {
             try? FileManager.default.removeItem(at: scratch)
             activeScratchURL = nil
@@ -489,6 +513,19 @@ final class PlayerCore {
 
     func handleAudioRouteChange() {
         updateAudioRouteState()
+    }
+
+    func handleEngineConfigurationChange() {
+        updateAudioRouteState()
+        guard isPlaying, !isUsingStreamPlayer, activeAudioFile != nil, !engine.isRunning else { return }
+        do {
+            try engine.start()
+            if !activePlayer.isPlaying {
+                activePlayer.play()
+            }
+        } catch {
+            SonivoDiagnostics.log("[AudioEngine] config change restart failed: \(error.localizedDescription)", tag: "AUDIO")
+        }
     }
 
     func handleSpatialPlaybackCapabilitiesChanged() {
@@ -511,6 +548,9 @@ final class PlayerCore {
             if transitionMode == .automix {
                 LiquidMixRuntime.shared.install()
                 LiquidMixRuntime.shared.ensureModelsDownloadedIfNeeded(userInitiated: false)
+            } else if oldValue == .automix {
+                LiquidMixRuntime.shared.cancelPreparation(deletingTempFiles: true)
+                liquidMixGiveUpTrackID = nil
             }
             AutoMixSessionLog.shared.action(
                 "mode",
@@ -709,8 +749,13 @@ final class PlayerCore {
     private var transitionDuration: Double = 3.0
     private var transitionTimer: Timer?
     private var rateReleaseTimer: Timer?
+    private var rateReleaseToken = UUID()
     private var activeLiquidMixPlan: LiquidMixTransitionPlan?
     private var activeLiquidMixRender: LiquidMixRenderResult?
+    private var preLiquidMixWasStream = false
+    private var preLiquidMixAudioFile: AVAudioFile?
+    private var preLiquidMixLocalURL: URL?
+    private var preLiquidMixStreamURL: URL?
     private var liquidMixTempURLs: [URL] = []
     private var activeScratchURL: URL?
     private var pendingIncomingScratchURL: URL?
@@ -2161,6 +2206,7 @@ final class PlayerCore {
         playerA.volume = 1.0
         playerB.volume = 0.0
         activePlayer = playerA
+        rateReleaseToken = UUID()
         rateReleaseTimer?.invalidate()
         rateReleaseTimer = nil
         timePitchA.rate = 1.0
@@ -2225,7 +2271,9 @@ final class PlayerCore {
         let segmentToken = UUID()
         localSegmentTokens[key] = segmentToken
         let rate = file.processingFormat.sampleRate
-        let offset = max(0, min(AVAudioFramePosition(seconds * rate), file.length - 1))
+        guard rate.isFinite, rate > 0 else { return }
+        let safeSeconds = seconds.isFinite ? max(0, seconds) : 0
+        let offset = max(0, min(AVAudioFramePosition(safeSeconds * rate), file.length - 1))
         let count = AVAudioFrameCount(min(file.length - offset, AVAudioFramePosition(UInt32.max)))
         lyricsLocalSegments[key] = (segmentToken, Double(offset) / rate)
         node.scheduleSegment(file, startingFrame: offset, frameCount: count, at: nil,
@@ -2366,7 +2414,20 @@ final class PlayerCore {
 
     /// Protect both audible and prepared decks when decoded encraw cache is pruned.
     var protectedPlaybackURLs: Set<URL> {
-        var urls = Set([activeLocalURL, activeScratchURL, activeStreamURL, incomingAudioFile?.url].compactMap { $0 })
+        var urls = Set([
+            activeLocalURL,
+            activeScratchURL,
+            pendingIncomingScratchURL,
+            activeStreamURL,
+            incomingAudioFile?.url,
+            preLiquidMixLocalURL,
+            preLiquidMixStreamURL,
+            activeLiquidMixRender?.renderedFileURL,
+            activeLiquidMixRender?.dryIncomingURL,
+            LiquidMixRuntime.shared.preparedRender?.renderedFileURL,
+            LiquidMixRuntime.shared.preparedRender?.dryIncomingURL
+        ].compactMap { $0 })
+        urls.formUnion(liquidMixTempURLs)
         for player in [streamingPlayerA, streamingPlayerB] {
             if let url = (player.currentItem?.asset as? AVURLAsset)?.url { urls.insert(url) }
         }
@@ -2543,7 +2604,7 @@ final class PlayerCore {
 
     /// Migrates streaming playback from AVPlayer to AVAudioEngine so raw PCM samples can be processed in real time
     func migrateStreamToAudioEngineIfNeeded() async {
-        guard isUsingStreamPlayer, isPlaying, !streamMigrationInFlight, let track = currentTrack else { return }
+        guard isUsingStreamPlayer, isPlaying, !isTransitioning, activeLiquidMixRender == nil, !streamMigrationInFlight, let track = currentTrack else { return }
         streamMigrationInFlight = true
         defer { streamMigrationInFlight = false }
         let currentPos = progress
@@ -2685,6 +2746,7 @@ final class PlayerCore {
             )
             // Rate can look live while currentTime never leaves the handoff cue.
             let streamFrozen = self.isUsingStreamPlayer
+                && self.activeStreamingPlayer.timeControlStatus != .waitingToPlayAtSpecifiedRate
                 && abs(after - before) < 0.08
                 && abs(after - seconds) < 1.5
             let nativeDead = !self.isUsingStreamPlayer && (
@@ -2948,6 +3010,7 @@ final class PlayerCore {
             activeStreamingPlayer.volume = volume
             activeStreamingPlayer.playImmediately(atRate: 1.0)
         } else {
+            if !engine.isRunning { try? engine.start() }
             activePlayer.volume = 1
             if !activePlayer.isPlaying { activePlayer.play() }
         }
@@ -2962,7 +3025,7 @@ final class PlayerCore {
         let totalDur = duration
         guard totalDur > 5 else { return }
 
-        let selectedNext = (transitionMode == .automix)
+        let selectedNext = (transitionMode == .automix || transitionMode == .crossfade)
             ? automaticNextSelection().track
             : peekNext(auto: true)
         guard let nextTrack = selectedNext else { return }
@@ -2997,6 +3060,8 @@ final class PlayerCore {
                         return
                     } else {
                         LiquidMixRuntime.shared.cancelPreparation(deletingTempFiles: true)
+                        liquidMixGiveUpTrackID = current.id
+                        AutoMixSessionLog.shared.event(String(format: "lmx.late-render.skip offset=%.1f dur=%.1f", offset, prepared.render.transitionDurationSec))
                     }
                 } else {
                     return
@@ -3054,6 +3119,7 @@ final class PlayerCore {
         transitionPreparationTask = nil
         transitionTimer?.invalidate()
         transitionTimer = nil
+        rateReleaseToken = UUID()
         rateReleaseTimer?.invalidate()
         rateReleaseTimer = nil
 
@@ -3082,6 +3148,15 @@ final class PlayerCore {
             transitionDuration = max(0.5, render.transitionDurationSec)
             incomingStartPosition = render.incomingStartSec
             transitionRequestID = UUID()
+
+            let savedWasStream = isUsingStreamPlayer
+            let savedAudioFile = activeAudioFile
+            let savedLocalURL = activeLocalURL
+            let savedStreamURL = activeStreamURL
+            preLiquidMixWasStream = savedWasStream
+            preLiquidMixAudioFile = savedAudioFile
+            preLiquidMixLocalURL = savedLocalURL
+            preLiquidMixStreamURL = savedStreamURL
 
             try playLiquidMixMaster(render.renderedFileURL, startOffsetSec: offsetSec)
 
@@ -3495,6 +3570,8 @@ final class PlayerCore {
         guard masterFile.length > 0 else { throw CocoaError(.fileReadCorruptFile) }
 
         PlaybackAudioSessionCoordinator.shared.activateForPlayback()
+        if !engine.isRunning { try engine.start() }
+
         isUsingStreamPlayer = false
         incomingIsStream = false
         activeStreamingPlayer.pause()
@@ -3523,7 +3600,6 @@ final class PlayerCore {
 
         scheduleLocalSegment(masterFile, on: activePlayer, at: offset)
         activePlayer.volume = 1
-        if !engine.isRunning { try engine.start() }
         activePlayer.play()
         applyEQ()
     }
@@ -3581,6 +3657,10 @@ final class PlayerCore {
 
             activeLiquidMixPlan = nil
             activeLiquidMixRender = nil
+            preLiquidMixWasStream = false
+            preLiquidMixAudioFile = nil
+            preLiquidMixLocalURL = nil
+            preLiquidMixStreamURL = nil
             liquidMixDropPosted = false
             incomingTrack = nil
             incomingLaneReady = false
@@ -3869,6 +3949,8 @@ final class PlayerCore {
 
     private func releaseActiveStreamRateToUnity() {
         rateReleaseTimer?.invalidate()
+        let token = UUID()
+        rateReleaseToken = token
         let player = activeStreamingPlayer
         let from = player.rate
         guard abs(from - 1.0) > 0.0005, isPlaying else {
@@ -3880,7 +3962,7 @@ final class PlayerCore {
         let tick: TimeInterval = 1.0 / 20.0
         let timer = Timer(timeInterval: tick, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.rateReleaseToken == token else { return }
                 guard self.isPlaying, self.activeStreamingPlayer === player else {
                     self.rateReleaseTimer?.invalidate()
                     self.rateReleaseTimer = nil
@@ -3932,6 +4014,7 @@ final class PlayerCore {
         transitionStartTime = nil
         transitionPausedAt = nil
         transitionScheduledAt = nil
+        rateReleaseToken = UUID()
         rateReleaseTimer?.invalidate()
         rateReleaseTimer = nil
         timePitchA.rate = 1.0
@@ -3947,10 +4030,22 @@ final class PlayerCore {
         failedPrebufferTrackId = nil
         lastPrebufferAttempt = nil
         stopBeatLoop()
+        let canceledLiquidMixRender = activeLiquidMixRender
         clearLiquidMixTemps()
         activeLiquidMixPlan = nil
         activeLiquidMixRender = nil
         liquidMixDropPosted = false
+        if let canceledLiquidMixRender,
+           activeLocalURL == canceledLiquidMixRender.renderedFileURL || activeAudioFile?.url == canceledLiquidMixRender.renderedFileURL {
+            isUsingStreamPlayer = preLiquidMixWasStream
+            activeAudioFile = preLiquidMixAudioFile
+            activeLocalURL = preLiquidMixLocalURL
+            activeStreamURL = preLiquidMixStreamURL
+        }
+        preLiquidMixWasStream = false
+        preLiquidMixAudioFile = nil
+        preLiquidMixLocalURL = nil
+        preLiquidMixStreamURL = nil
 
         idleStreamingPlayer.pause()
         idleStreamingPlayer.replaceCurrentItem(with: nil)

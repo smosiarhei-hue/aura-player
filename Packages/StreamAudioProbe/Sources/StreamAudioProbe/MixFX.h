@@ -14,6 +14,7 @@ typedef struct {
     atomic_int echoFeedback; /* 0…1000 → 0…1 */
     atomic_int delayMs;      /* 50…2000 */
     atomic_int reverbWet;    /* 0…1000 → 0…1 */
+    atomic_uint resetRequested;
     float *delayBuf;
     size_t delayCap;
     size_t delayPos;

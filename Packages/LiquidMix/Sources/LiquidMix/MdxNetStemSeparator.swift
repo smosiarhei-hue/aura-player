@@ -308,11 +308,12 @@ public actor MdxNetStemSeparator {
     public init() {}
 
     public func unloadSession() async {
-        if let session {
-            await session.close()
-        }
+        let old = session
         session = nil
         loadedPath = nil
+        if let old {
+            await old.close()
+        }
     }
 
     public func separateVocalAndInstrumentalStems(

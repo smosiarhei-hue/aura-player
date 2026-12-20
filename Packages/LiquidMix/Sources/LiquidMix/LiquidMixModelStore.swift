@@ -6,6 +6,8 @@ public actor LiquidMixModelStore {
 
     private var state: LiquidMixStoreState = .notDownloaded
     private var activeDownloadTask: Task<LiquidMixStoreSnapshot, Never>?
+    private var downloadGeneration = UUID()
+    private var didInitialCleanup = false
 
     public init() {}
 
@@ -27,11 +29,25 @@ public actor LiquidMixModelStore {
         return docs.appendingPathComponent("models", isDirectory: true)
     }
 
-    public func ensureDirectories() {
+    public func ensureDirectories(cleanPartials: Bool = false) {
         let fm = FileManager.default
         try? fm.createDirectory(at: Self.appSupportModelsDirectory, withIntermediateDirectories: true)
         try? fm.createDirectory(at: Self.filesDropInDirectory, withIntermediateDirectories: true)
-        cleanupLegacyV3Models()
+        if cleanPartials || !didInitialCleanup {
+            didInitialCleanup = true
+            cleanupLegacyV3Models()
+            cleanupStaleDownloads()
+        }
+    }
+
+    private func cleanupStaleDownloads() {
+        let fm = FileManager.default
+        for kind in LiquidMixModelKind.allCases {
+            let part = Self.appSupportModelsDirectory.appendingPathComponent(kind.rawValue + ".download")
+            if fm.fileExists(atPath: part.path) {
+                try? fm.removeItem(at: part)
+            }
+        }
     }
 
     /// Removes obsolete v3 model weights from device cache so only v4 runs cleanly without conflicts.
@@ -115,7 +131,7 @@ public actor LiquidMixModelStore {
 
     /// Downloads any missing models from GitHub Release `liquidmix-models-v4` with SHA-256 verification.
     @discardableResult
-    public func ensureModelsDownloaded(forceRetry: Bool = false) async -> LiquidMixStoreSnapshot {
+    public func ensureModelsDownloaded(forceRetry: Bool = false, userInitiated: Bool = true) async -> LiquidMixStoreSnapshot {
         if let active = activeDownloadTask {
             return await active.value
         }
@@ -131,9 +147,11 @@ public actor LiquidMixModelStore {
             return snapshot()
         }
 
+        let gen = UUID()
+        downloadGeneration = gen
         let task = Task<LiquidMixStoreSnapshot, Never> { [self] in
-            defer { Task { await self.clearDownloadTask() } }
-            await self.performSequentialDownload(missing: missing)
+            defer { Task { await self.clearDownloadTask(generation: gen) } }
+            await self.performSequentialDownload(missing: missing, generation: gen, allowsCellular: userInitiated)
             return await self.snapshot()
         }
         activeDownloadTask = task
@@ -141,27 +159,37 @@ public actor LiquidMixModelStore {
     }
 
     public func deleteDownloadedModels() {
+        downloadGeneration = UUID()
+        activeDownloadTask?.cancel()
+        activeDownloadTask = nil
         let fm = FileManager.default
         for kind in LiquidMixModelKind.allCases {
             let url = Self.appSupportModelsDirectory.appendingPathComponent(kind.rawValue)
             try? fm.removeItem(at: url)
+            let part = Self.appSupportModelsDirectory.appendingPathComponent(kind.rawValue + ".download")
+            try? fm.removeItem(at: part)
         }
         state = .notDownloaded
     }
 
-    private func clearDownloadTask() {
-        activeDownloadTask = nil
+    private func clearDownloadTask(generation: UUID) {
+        if downloadGeneration == generation {
+            activeDownloadTask = nil
+        }
     }
 
-    private func performSequentialDownload(missing: [LiquidMixModelKind]) async {
+    private func performSequentialDownload(missing: [LiquidMixModelKind], generation: UUID, allowsCellular: Bool) async {
         // Require at least 600 MB of available disk space for safe atomic download + model swap.
         let requiredBytes: Int64 = missing.reduce(0) { $0 + $1.expectedByteSize } + 150_000_000
         if let avail = availableDiskBytes(), avail < requiredBytes {
-            state = .failed("Недостаточно места на iPhone: нужно ~\(requiredBytes / 1_048_576) МБ")
+            if downloadGeneration == generation {
+                state = .failed("Недостаточно места на iPhone: нужно ~\(requiredBytes / 1_048_576) МБ")
+            }
             return
         }
 
         let sessionConfig = URLSessionConfiguration.default
+        sessionConfig.allowsCellularAccess = allowsCellular
         sessionConfig.waitsForConnectivity = true
         sessionConfig.timeoutIntervalForRequest = 60
         sessionConfig.timeoutIntervalForResource = 60 * 25
@@ -170,6 +198,7 @@ public actor LiquidMixModelStore {
 
         let total = missing.count
         for (idx, kind) in missing.enumerated() {
+            guard !Task.isCancelled, downloadGeneration == generation else { return }
             let baseProgress = Double(idx) / Double(max(1, total))
             state = .downloading(
                 currentModel: kind.displayTitle,
@@ -178,20 +207,24 @@ public actor LiquidMixModelStore {
                 fractionCompleted: baseProgress
             )
             do {
-                try await downloadAndVerify(kind: kind, session: session, index: idx, total: total)
+                try await downloadAndVerify(kind: kind, session: session, index: idx, total: total, generation: generation)
             } catch {
+                guard downloadGeneration == generation else { return }
                 state = .failed("\(kind.displayTitle): \(error.localizedDescription)")
                 return
             }
         }
-        state = .ready
+        if downloadGeneration == generation {
+            state = .ready
+        }
     }
 
     private func downloadAndVerify(
         kind: LiquidMixModelKind,
         session: URLSession,
         index: Int,
-        total: Int
+        total: Int,
+        generation: UUID
     ) async throws {
         let destination = Self.appSupportModelsDirectory.appendingPathComponent(kind.rawValue)
         let tempPart = Self.appSupportModelsDirectory.appendingPathComponent(kind.rawValue + ".download")
@@ -206,12 +239,17 @@ public actor LiquidMixModelStore {
                     model: kind.displayTitle,
                     completed: index,
                     total: total,
-                    fraction: overall
+                    fraction: overall,
+                    generation: generation
                 )
             }
         }
 
         let (downloadedURL, response) = try await session.download(from: kind.releaseURL, delegate: delegate)
+        guard !Task.isCancelled, downloadGeneration == generation else {
+            try? fm.removeItem(at: downloadedURL)
+            throw CancellationError()
+        }
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             throw NSError(domain: "LiquidMixModelStore", code: http.statusCode, userInfo: [
                 NSLocalizedDescriptionKey: "HTTP \(http.statusCode)"
@@ -235,11 +273,19 @@ public actor LiquidMixModelStore {
             ])
         }
 
-        try? fm.removeItem(at: destination)
-        try fm.moveItem(at: tempPart, to: destination)
+        guard downloadGeneration == generation else {
+            try? fm.removeItem(at: tempPart)
+            throw CancellationError()
+        }
+        if fm.fileExists(atPath: destination.path) {
+            _ = try fm.replaceItemAt(destination, withItemAt: tempPart)
+        } else {
+            try fm.moveItem(at: tempPart, to: destination)
+        }
     }
 
-    private func updateDownloadProgress(model: String, completed: Int, total: Int, fraction: Double) {
+    private func updateDownloadProgress(model: String, completed: Int, total: Int, fraction: Double, generation: UUID) {
+        guard downloadGeneration == generation, case .downloading = state else { return }
         state = .downloading(
             currentModel: model,
             completedCount: completed,
@@ -283,6 +329,7 @@ public actor LiquidMixModelStore {
 
 private final class ProgressDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     let onProgress: @Sendable (Double) -> Void
+    private let lock = NSLock()
     private var observation: NSKeyValueObservation?
 
     init(onProgress: @escaping @Sendable (Double) -> Void) {
@@ -290,15 +337,22 @@ private final class ProgressDelegate: NSObject, URLSessionTaskDelegate, @uncheck
     }
 
     func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
-        observation?.invalidate()
         let cb = onProgress
-        observation = task.progress.observe(\.fractionCompleted, options: [.new]) { progress, _ in
+        let obs = task.progress.observe(\.fractionCompleted, options: [.new]) { progress, _ in
             cb(progress.fractionCompleted)
         }
+        lock.lock()
+        let old = observation
+        observation = obs
+        lock.unlock()
+        old?.invalidate()
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        observation?.invalidate()
+        lock.lock()
+        let old = observation
         observation = nil
+        lock.unlock()
+        old?.invalidate()
     }
 }

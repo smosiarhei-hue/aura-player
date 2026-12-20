@@ -71,7 +71,7 @@ final class LiquidMixRuntime {
                     try? await Task.sleep(for: .milliseconds(450))
                 }
             }
-            let finalSnap = await LiquidMixModelStore.shared.ensureModelsDownloaded(forceRetry: userInitiated)
+            let finalSnap = await LiquidMixModelStore.shared.ensureModelsDownloaded(forceRetry: userInitiated, userInitiated: userInitiated)
             monitor.cancel()
             self.storeSnapshot = finalSnap
             self.modelStatusBadge = nil
@@ -141,9 +141,9 @@ final class LiquidMixRuntime {
                 let outLyrics = await outLyricsTask
                 let inLyrics = await inLyricsTask
 
-                let tailDur = min(42.0, max(12.0, estOutDur * 0.65))
+                let tailDur = min(56.0, max(12.0, estOutDur * 0.65))
                 let tailStart = max(0.0, estOutDur - tailDur)
-                let headDur = min(42.0, max(12.0, estInDur * 0.65))
+                let headDur = min(56.0, max(12.0, estInDur * 0.65))
 
                 async let outWinTask = LiquidMixAudioDecoder.decodeWindow(
                     from: outURL,
@@ -217,7 +217,7 @@ final class LiquidMixRuntime {
                 )
 
                 let currentPos = PlayerCore.shared.playbackProgress
-                let secUntilCutoff = max(0.0, (estOutDur - 8.5) - currentPos)
+                let secUntilCutoff = max(0.0, refinedPlan.mixTriggerOutSec - currentPos)
                 let allowStems = secUntilCutoff >= max(10.0, refinedPlan.blendDurationSeconds * 0.65)
                 if !allowStems {
                     AutoMixSessionLog.shared.event(
@@ -235,6 +235,7 @@ final class LiquidMixRuntime {
                 )
                 guard !Task.isCancelled, self.currentPrepKey == key else {
                     try? FileManager.default.removeItem(at: rendered.renderedFileURL)
+                    Self.removeTemporaryDryFileIfNeeded(rendered.dryIncomingURL)
                     return
                 }
 
@@ -329,8 +330,17 @@ final class LiquidMixRuntime {
         preparedPlan = nil
         if deletingTempFiles, let render = preparedRender {
             try? FileManager.default.removeItem(at: render.renderedFileURL)
+            Self.removeTemporaryDryFileIfNeeded(render.dryIncomingURL)
         }
         preparedRender = nil
+    }
+
+    private static func removeTemporaryDryFileIfNeeded(_ url: URL) {
+        let tmpPath = FileManager.default.temporaryDirectory.standardizedFileURL.path
+        let filePath = url.standardizedFileURL.path
+        if filePath.hasPrefix(tmpPath) && url.lastPathComponent.hasPrefix("lmx-") {
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
     private static func fetchLyricCuesWithTimeout(for track: Track, duration: Double) async -> LiquidMixLyricCues {
